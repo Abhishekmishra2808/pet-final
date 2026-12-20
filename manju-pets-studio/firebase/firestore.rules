@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Phase 2 authorization. Hiding a screen is not access control.
+// Phase 2 and Phase 3 authorization. Hiding a screen is not access control.
 // Deploy these rules before storing real customer data.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -135,8 +135,26 @@ service cloud.firestore {
         );
       allow create: if isCustomer()
         && request.resource.data.customerId == request.auth.uid
-        && request.resource.data.status == 'REQUESTED';
-      allow update: if isAdmin();
+        && request.resource.data.status == 'REQUESTED'
+        && request.resource.data.serviceId is string
+        && request.resource.data.petId is string
+        && request.resource.data.addressId is string
+        && request.resource.data.slotId is string
+        && request.resource.data.amountMinorUnits is number
+        && request.resource.data.amountMinorUnits >= 0
+        && request.resource.data.currencyCode is string
+        && !('paymentStatus' in request.resource.data);
+      allow update: if isAdmin()
+        || (
+          isCustomer()
+          && resource.data.customerId == request.auth.uid
+          && resource.data.status == 'REQUESTED'
+          && request.resource.data.status == 'CANCELLED'
+          && request.resource.data.customerId == resource.data.customerId
+          && request.resource.data.amountMinorUnits == resource.data.amountMinorUnits
+          && request.resource.data.serviceId == resource.data.serviceId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        );
       allow delete: if false;
     }
 
@@ -151,7 +169,21 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (isCustomer() && resource.data.customerId == request.auth.uid)
         || (isStaff() && resource.data.staffId == request.auth.uid);
-      allow write: if false;
+      allow create: if isCustomer()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.changedBy == request.auth.uid
+        && request.resource.data.bookingId is string
+        && (
+          (
+            request.resource.data.previousStatus == ''
+            && request.resource.data.newStatus == 'REQUESTED'
+          )
+          || (
+            request.resource.data.previousStatus == 'REQUESTED'
+            && request.resource.data.newStatus == 'CANCELLED'
+          )
+        );
+      allow update, delete: if false;
     }
 
     match /payments/{paymentId} {
@@ -201,9 +233,26 @@ service cloud.firestore {
     }
 
     match /reviews/{id} {
-      allow read: if isAdmin() || (isCustomer() && resource.data.customerId == request.auth.uid);
+      allow read: if isAdmin()
+        || (isCustomer() && resource.data.customerId == request.auth.uid)
+        || (signedIn() && resource.data.published == true);
       allow create: if isCustomer() && request.resource.data.customerId == request.auth.uid;
       allow update, delete: if isAdmin();
+    }
+
+    match /offers/{id} {
+      allow read: if signedIn() && (resource.data.active == true || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    match /availability_slots/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /business_profile/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
     }
 
     match /service_areas/{id} {

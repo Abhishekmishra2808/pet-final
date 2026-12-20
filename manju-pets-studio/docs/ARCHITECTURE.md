@@ -21,8 +21,8 @@ Each app is a separate install with its own application ID, launcher name, and i
 
 - UI: Jetpack Compose and Material 3. Activities are entry points only.
 - Dependency injection: Hilt. Each app has an `@HiltAndroidApp` Application.
-- Navigation: each app opens the shared auth gate, then that app's home screen only when the Firestore role matches.
-- Data: `core:auth` talks to Firebase Authentication and Firestore. Client role checks choose the screen. Firestore rules decide whether data can be read or written.
+- Navigation: each app opens the shared auth gate, then that app's home screen only when the Firestore role matches. The customer app then uses Navigation Compose for home, catalogue, pets, bookings, and account.
+- Data: `core:auth` handles sign-in. The customer app reads catalogue, pets, addresses, slots, and bookings from Firestore. Client role checks choose the screen. Firestore rules decide whether data can be read or written.
 
 ## Coexistence
 

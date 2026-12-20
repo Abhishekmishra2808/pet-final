@@ -20,7 +20,11 @@ This folder sits beside the existing `petcare-platform` Flutter/Nest marketplace
 
 ## Phase 2
 
-Customer, staff, and admin email/password authentication, role checks, and Firestore rules are in `docs/PHASE2.md`. Booking, catalogue, payments, and notifications are still later phases.
+Customer, staff, and admin email/password authentication, role checks, and Firestore rules are in `docs/PHASE2.md`.
+
+## Phase 3
+
+The customer app home, Firestore catalogue, pets, addresses, booking, and history are in `docs/PHASE3.md`. Prices are loaded from Firestore. Admin tools, staff jobs, payments, and notifications are still later phases.
 
 ## Build
 

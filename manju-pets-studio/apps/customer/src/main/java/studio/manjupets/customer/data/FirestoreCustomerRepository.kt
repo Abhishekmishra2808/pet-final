@@ -1,0 +1,481 @@
+package studio.manjupets.customer.data
+
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.tasks.await
+import studio.manjupets.common.AppResult
+import studio.manjupets.firebase.FirebaseStatus
+import studio.manjupets.model.AvailabilitySlot
+import studio.manjupets.model.BookingDraft
+import studio.manjupets.model.BookingDraftValidator
+import studio.manjupets.model.BookingQuote
+import studio.manjupets.model.BookingStatus
+import studio.manjupets.model.BusinessContact
+import studio.manjupets.model.CatalogueService
+import studio.manjupets.model.CustomerBooking
+import studio.manjupets.model.PetProfile
+import studio.manjupets.model.PetType
+import studio.manjupets.model.PublishedReview
+import studio.manjupets.model.ServiceAddress
+import studio.manjupets.model.ServiceAddonOffer
+import studio.manjupets.model.ServiceCategory
+import studio.manjupets.model.ServicePackageOffer
+import studio.manjupets.model.StudioOffer
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class FirestoreCustomerRepository @Inject constructor(
+    private val firebaseStatus: FirebaseStatus,
+) : CustomerRepository {
+    override val firebaseConfigured: Boolean
+        get() = firebaseStatus.isConfigured()
+
+    override suspend fun loadHome(): AppResult<HomeFeed> = guarded {
+        val catalogue = loadCatalogueOrThrow()
+        val offers = db().collection("offers").whereEqualTo("active", true).get().await()
+            .documents.mapNotNull { it.toOffer() }
+        val reviews = db().collection("reviews").whereEqualTo("published", true).get().await()
+            .documents.mapNotNull { it.toReview() }
+        val contactSnap = db().collection("business_profile").document("studio").get().await()
+        HomeFeed(
+            featuredServices = catalogue.services.filter { it.featured },
+            offers = offers,
+            popularPackages = catalogue.packages.filter { it.popular },
+            testimonials = reviews,
+            contact = if (contactSnap.exists()) contactSnap.toContact() else null,
+        )
+    }
+
+    override suspend fun loadCatalogue(): AppResult<CatalogueFeed> = guarded { loadCatalogueOrThrow() }
+
+    override suspend fun loadPets(customerId: String): AppResult<List<PetProfile>> = guarded {
+        requireCustomer(customerId)
+        db().collection("pets").whereEqualTo("customerId", customerId).get().await()
+            .documents.mapNotNull { it.toPet() }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    override suspend fun savePet(pet: PetProfile): AppResult<String> = guarded {
+        requireCustomer(pet.customerId)
+        if (pet.name.isBlank() || pet.breed.isBlank() || pet.ageYears < 0) {
+            error("Enter the pet name, breed, and age.")
+        }
+        val data = mapOf(
+            "customerId" to pet.customerId,
+            "name" to pet.name.trim(),
+            "petType" to pet.petType.name,
+            "breed" to pet.breed.trim(),
+            "ageYears" to pet.ageYears,
+            "vaccinationNotes" to pet.vaccinationNotes.trim(),
+            "updatedAt" to Timestamp.now(),
+        )
+        if (pet.id.isBlank()) {
+            db().collection("pets").add(data + ("createdAt" to Timestamp.now())).await().id
+        } else {
+            val existing = db().collection("pets").document(pet.id).get().await()
+            if (!existing.exists() || existing.getString("customerId") != pet.customerId) {
+                error("That pet is not on this account.")
+            }
+            db().collection("pets").document(pet.id).set(data).await()
+            pet.id
+        }
+    }
+
+    override suspend fun deletePet(petId: String): AppResult<Unit> = guarded {
+        val uid = currentUid()
+        val existing = db().collection("pets").document(petId).get().await()
+        if (!existing.exists() || existing.getString("customerId") != uid) {
+            error("That pet is not on this account.")
+        }
+        db().collection("pets").document(petId).delete().await()
+    }
+
+    override suspend fun loadAddresses(customerId: String): AppResult<List<ServiceAddress>> = guarded {
+        requireCustomer(customerId)
+        db().collection("addresses").whereEqualTo("customerId", customerId).get().await()
+            .documents.mapNotNull { it.toAddress() }
+            .sortedBy { it.label.lowercase() }
+    }
+
+    override suspend fun saveAddress(address: ServiceAddress): AppResult<String> = guarded {
+        requireCustomer(address.customerId)
+        if (address.line1.isBlank() || address.city.isBlank() || address.pincode.isBlank()) {
+            error("Enter the address line, city, and pincode.")
+        }
+        val data = mapOf(
+            "customerId" to address.customerId,
+            "label" to address.label.trim().ifBlank { "Home" },
+            "line1" to address.line1.trim(),
+            "line2" to address.line2.trim(),
+            "city" to address.city.trim(),
+            "pincode" to address.pincode.trim(),
+            "notes" to address.notes.trim(),
+            "updatedAt" to Timestamp.now(),
+        )
+        if (address.id.isBlank()) {
+            db().collection("addresses").add(data + ("createdAt" to Timestamp.now())).await().id
+        } else {
+            val existing = db().collection("addresses").document(address.id).get().await()
+            if (!existing.exists() || existing.getString("customerId") != address.customerId) {
+                error("That address is not on this account.")
+            }
+            db().collection("addresses").document(address.id).set(data).await()
+            address.id
+        }
+    }
+
+    override suspend fun deleteAddress(addressId: String): AppResult<Unit> = guarded {
+        val uid = currentUid()
+        val existing = db().collection("addresses").document(addressId).get().await()
+        if (!existing.exists() || existing.getString("customerId") != uid) {
+            error("That address is not on this account.")
+        }
+        db().collection("addresses").document(addressId).delete().await()
+    }
+
+    override suspend fun loadSlots(): AppResult<List<AvailabilitySlot>> = guarded {
+        db().collection("availability_slots").whereEqualTo("active", true).get().await()
+            .documents.mapNotNull { it.toSlot() }
+            .sortedWith(compareBy({ it.date }, { it.startTime }))
+    }
+
+    override suspend fun submitBooking(customerId: String, draft: BookingDraft): AppResult<CustomerBooking> = guarded {
+        requireCustomer(customerId)
+        BookingDraftValidator.error(draft)?.let { error(it) }
+        val serviceId = draft.service!!.id
+        val service = db().collection("services").document(serviceId).get().await().toService()
+            ?: error("The selected service is no longer in the catalogue.")
+        val pack = draft.selectedPackage?.id?.let { id ->
+            db().collection("service_packages").document(id).get().await().toPackage()
+                ?: error("The selected package is no longer in the catalogue.")
+        }
+        val addons = draft.addons.map { addon ->
+            db().collection("service_addons").document(addon.id).get().await().toAddon()
+                ?: error("An add-on is no longer in the catalogue.")
+        }
+        val slot = db().collection("availability_slots").document(draft.slot!!.id).get().await().toSlot()
+            ?: error("The selected time slot is no longer available.")
+        val pet = db().collection("pets").document(draft.pet!!.id).get().await().toPet()
+            ?: error("The selected pet is no longer saved.")
+        val address = db().collection("addresses").document(draft.address!!.id).get().await().toAddress()
+            ?: error("The selected address is no longer saved.")
+        if (pet.customerId != customerId || address.customerId != customerId) {
+            error("Booking can use only this account's pet and address.")
+        }
+        val fresh = draft.copy(
+            pet = pet,
+            breed = draft.breed,
+            service = service,
+            selectedPackage = pack,
+            addons = addons,
+            slot = slot,
+            address = address,
+        )
+        BookingDraftValidator.error(fresh)?.let { error(it) }
+        val amount = BookingQuote.totalMinorUnits(service, pack, addons)
+        val currency = BookingQuote.currencyCode(service, pack, addons)
+        val bookingRef = db().collection("bookings").document()
+        val payload = mapOf(
+            "customerId" to customerId,
+            "petId" to pet.id,
+            "petName" to pet.name,
+            "petType" to pet.petType.name,
+            "breed" to fresh.breed.trim(),
+            "serviceId" to service.id,
+            "serviceName" to service.name,
+            "packageId" to (pack?.id ?: ""),
+            "packageName" to (pack?.name ?: ""),
+            "addonIds" to addons.map { it.id },
+            "addonNames" to addons.map { it.name },
+            "slotId" to slot.id,
+            "scheduledDate" to slot.date,
+            "scheduledStart" to slot.startTime,
+            "addressId" to address.id,
+            "addressSummary" to address.summary(),
+            "specialInstructions" to fresh.specialInstructions.trim(),
+            "referencePhotoNote" to "Photo upload is unavailable on the free plan.",
+            "status" to BookingStatus.REQUESTED.name,
+            "amountMinorUnits" to amount,
+            "currencyCode" to currency,
+            "createdAt" to Timestamp.now(),
+            "updatedAt" to Timestamp.now(),
+        )
+        bookingRef.set(payload).await()
+        runCatching {
+            db().collection("booking_status_history").add(
+                mapOf(
+                    "bookingId" to bookingRef.id,
+                    "customerId" to customerId,
+                    "staffId" to "",
+                    "previousStatus" to "",
+                    "newStatus" to BookingStatus.REQUESTED.name,
+                    "changedBy" to customerId,
+                    "reason" to "Customer submitted the booking.",
+                    "createdAt" to Timestamp.now(),
+                ),
+            ).await()
+        }
+        bookingRef.get().await().toBooking() ?: error("The booking was written but could not be read back.")
+    }
+
+    override suspend fun loadBookings(customerId: String): AppResult<List<CustomerBooking>> = guarded {
+        requireCustomer(customerId)
+        db().collection("bookings").whereEqualTo("customerId", customerId).get().await()
+            .documents.mapNotNull { it.toBooking() }
+            .sortedWith(compareByDescending<CustomerBooking> { it.scheduledDate }.thenByDescending { it.scheduledStart })
+    }
+
+    override suspend fun loadBooking(customerId: String, bookingId: String): AppResult<CustomerBooking> = guarded {
+        requireCustomer(customerId)
+        val booking = db().collection("bookings").document(bookingId).get().await().toBooking()
+            ?: error("That booking was not found.")
+        if (booking.customerId != customerId) error("That booking is not on this account.")
+        booking
+    }
+
+    override suspend fun cancelRequestedBooking(customerId: String, bookingId: String): AppResult<Unit> = guarded {
+        requireCustomer(customerId)
+        val booking = db().collection("bookings").document(bookingId).get().await().toBooking()
+            ?: error("That booking was not found.")
+        if (booking.customerId != customerId) error("That booking is not on this account.")
+        if (booking.status != BookingStatus.REQUESTED) error("Only a requested booking can be cancelled here.")
+        db().collection("bookings").document(bookingId).update(
+            mapOf(
+                "status" to BookingStatus.CANCELLED.name,
+                "updatedAt" to Timestamp.now(),
+            ),
+        ).await()
+        runCatching {
+            db().collection("booking_status_history").add(
+                mapOf(
+                    "bookingId" to bookingId,
+                    "customerId" to customerId,
+                    "staffId" to "",
+                    "previousStatus" to BookingStatus.REQUESTED.name,
+                    "newStatus" to BookingStatus.CANCELLED.name,
+                    "changedBy" to customerId,
+                    "reason" to "Customer cancelled a requested booking.",
+                    "createdAt" to Timestamp.now(),
+                ),
+            ).await()
+        }
+    }
+
+    private suspend fun loadCatalogueOrThrow(): CatalogueFeed {
+        val categories = db().collection("service_categories").whereEqualTo("active", true).get().await()
+            .documents.mapNotNull { it.toCategory() }
+            .sortedBy { it.sortOrder }
+        val services = db().collection("services").whereEqualTo("active", true).get().await()
+            .documents.mapNotNull { it.toService() }
+            .sortedBy { it.name.lowercase() }
+        val packages = db().collection("service_packages").whereEqualTo("active", true).get().await()
+            .documents.mapNotNull { it.toPackage() }
+            .sortedBy { it.name.lowercase() }
+        val addons = db().collection("service_addons").whereEqualTo("active", true).get().await()
+            .documents.mapNotNull { it.toAddon() }
+            .sortedBy { it.name.lowercase() }
+        return CatalogueFeed(categories, services, packages, addons)
+    }
+
+    private suspend fun <T> guarded(block: suspend () -> T): AppResult<T> {
+        if (!firebaseConfigured) {
+            return AppResult.Failure(
+                "Firebase is not configured. Add this app's google-services.json before loading catalogue or booking data.",
+            )
+        }
+        return try {
+            AppResult.Success(block())
+        } catch (error: Exception) {
+            AppResult.Failure(error.message ?: "The request failed.", error)
+        }
+    }
+
+    private fun db(): FirebaseFirestore = FirebaseFirestore.getInstance()
+
+    private fun currentUid(): String =
+        FirebaseAuth.getInstance().currentUser?.uid ?: error("Sign in is required.")
+
+    private fun requireCustomer(customerId: String) {
+        if (currentUid() != customerId) error("This account can load only its own customer data.")
+    }
+
+    private fun DocumentSnapshot.toCategory(): ServiceCategory? {
+        val name = getString("name")?.trim().orEmpty()
+        if (!exists() || name.isEmpty()) return null
+        return ServiceCategory(id, name, (getLong("sortOrder") ?: 0L).toInt(), getBoolean("active") == true)
+    }
+
+    private fun DocumentSnapshot.toService(): CatalogueService? {
+        val name = getString("name")?.trim().orEmpty()
+        val price = number("priceMinorUnits") ?: return null
+        val currency = getString("currencyCode")?.trim().orEmpty()
+        if (!exists() || name.isEmpty() || currency.isEmpty() || getBoolean("active") != true) return null
+        return CatalogueService(
+            id = id,
+            categoryId = getString("categoryId").orEmpty(),
+            name = name,
+            description = getString("description").orEmpty(),
+            petTypes = stringList("petTypes"),
+            durationMinutes = (getLong("durationMinutes") ?: 0L).toInt(),
+            priceMinorUnits = price,
+            currencyCode = currency,
+            active = true,
+            featured = getBoolean("featured") == true,
+        )
+    }
+
+    private fun DocumentSnapshot.toPackage(): ServicePackageOffer? {
+        val name = getString("name")?.trim().orEmpty()
+        val price = number("priceMinorUnits") ?: return null
+        val currency = getString("currencyCode")?.trim().orEmpty()
+        if (!exists() || name.isEmpty() || currency.isEmpty() || getBoolean("active") != true) return null
+        return ServicePackageOffer(
+            id = id,
+            name = name,
+            description = getString("description").orEmpty(),
+            serviceIds = stringList("serviceIds"),
+            priceMinorUnits = price,
+            currencyCode = currency,
+            active = true,
+            popular = getBoolean("popular") == true,
+        )
+    }
+
+    private fun DocumentSnapshot.toAddon(): ServiceAddonOffer? {
+        val name = getString("name")?.trim().orEmpty()
+        val price = number("priceMinorUnits") ?: return null
+        val currency = getString("currencyCode")?.trim().orEmpty()
+        if (!exists() || name.isEmpty() || currency.isEmpty() || getBoolean("active") != true) return null
+        return ServiceAddonOffer(
+            id = id,
+            name = name,
+            serviceIds = stringList("serviceIds"),
+            priceMinorUnits = price,
+            currencyCode = currency,
+            active = true,
+        )
+    }
+
+    private fun DocumentSnapshot.toPet(): PetProfile? {
+        if (!exists()) return null
+        val type = runCatching { PetType.valueOf(getString("petType").orEmpty()) }.getOrNull() ?: return null
+        val name = getString("name")?.trim().orEmpty()
+        if (name.isEmpty()) return null
+        return PetProfile(
+            id = id,
+            customerId = getString("customerId").orEmpty(),
+            name = name,
+            petType = type,
+            breed = getString("breed").orEmpty(),
+            ageYears = (getLong("ageYears") ?: 0L).toInt(),
+            vaccinationNotes = getString("vaccinationNotes").orEmpty(),
+        )
+    }
+
+    private fun DocumentSnapshot.toAddress(): ServiceAddress? {
+        if (!exists()) return null
+        val line1 = getString("line1")?.trim().orEmpty()
+        if (line1.isEmpty()) return null
+        return ServiceAddress(
+            id = id,
+            customerId = getString("customerId").orEmpty(),
+            label = getString("label").orEmpty(),
+            line1 = line1,
+            line2 = getString("line2").orEmpty(),
+            city = getString("city").orEmpty(),
+            pincode = getString("pincode").orEmpty(),
+            notes = getString("notes").orEmpty(),
+        )
+    }
+
+    private fun DocumentSnapshot.toSlot(): AvailabilitySlot? {
+        if (!exists() || getBoolean("active") != true) return null
+        val date = getString("date")?.trim().orEmpty()
+        val start = getString("startTime")?.trim().orEmpty()
+        if (date.isEmpty() || start.isEmpty()) return null
+        return AvailabilitySlot(
+            id = id,
+            date = date,
+            startTime = start,
+            endTime = getString("endTime").orEmpty(),
+            serviceId = getString("serviceId").orEmpty(),
+            active = true,
+        )
+    }
+
+    private fun DocumentSnapshot.toOffer(): StudioOffer? {
+        val title = getString("title")?.trim().orEmpty()
+        if (!exists() || title.isEmpty() || getBoolean("active") != true) return null
+        return StudioOffer(id, title, getString("description").orEmpty(), true)
+    }
+
+    private fun DocumentSnapshot.toReview(): PublishedReview? {
+        val comment = getString("comment")?.trim().orEmpty()
+        if (!exists() || comment.isEmpty() || getBoolean("published") != true) return null
+        return PublishedReview(
+            id = id,
+            customerName = getString("customerName").orEmpty().ifBlank { "Customer" },
+            comment = comment,
+            rating = (getLong("rating") ?: 0L).toInt(),
+            published = true,
+        )
+    }
+
+    private fun DocumentSnapshot.toContact(): BusinessContact? {
+        if (!exists()) return null
+        return BusinessContact(
+            studioName = getString("studioName").orEmpty(),
+            phone = getString("phone").orEmpty(),
+            email = getString("email").orEmpty(),
+            address = getString("address").orEmpty(),
+            supportNote = getString("supportNote").orEmpty(),
+        )
+    }
+
+    private fun DocumentSnapshot.toBooking(): CustomerBooking? {
+        if (!exists()) return null
+        val status = runCatching { BookingStatus.valueOf(getString("status").orEmpty()) }.getOrNull() ?: return null
+        val amount = number("amountMinorUnits") ?: return null
+        return CustomerBooking(
+            id = id,
+            customerId = getString("customerId").orEmpty(),
+            petId = getString("petId").orEmpty(),
+            petName = getString("petName").orEmpty(),
+            petType = getString("petType").orEmpty(),
+            breed = getString("breed").orEmpty(),
+            serviceId = getString("serviceId").orEmpty(),
+            serviceName = getString("serviceName").orEmpty(),
+            packageId = getString("packageId").orEmpty(),
+            packageName = getString("packageName").orEmpty(),
+            addonIds = stringList("addonIds"),
+            addonNames = stringList("addonNames"),
+            slotId = getString("slotId").orEmpty(),
+            scheduledDate = getString("scheduledDate").orEmpty(),
+            scheduledStart = getString("scheduledStart").orEmpty(),
+            addressId = getString("addressId").orEmpty(),
+            addressSummary = getString("addressSummary").orEmpty(),
+            specialInstructions = getString("specialInstructions").orEmpty(),
+            status = status,
+            amountMinorUnits = amount,
+            currencyCode = getString("currencyCode").orEmpty(),
+        )
+    }
+
+    private fun DocumentSnapshot.number(field: String): Long? {
+        val value = get(field) ?: return null
+        return when (value) {
+            is Long -> value
+            is Int -> value.toLong()
+            is Double -> value.toLong()
+            else -> null
+        }
+    }
+
+    private fun DocumentSnapshot.stringList(field: String): List<String> {
+        val raw = get(field) as? List<*> ?: return emptyList()
+        return raw.mapNotNull { it as? String }
+    }
+}

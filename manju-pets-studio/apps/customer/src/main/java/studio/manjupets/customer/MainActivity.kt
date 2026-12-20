@@ -5,7 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import dagger.hilt.android.AndroidEntryPoint
 import studio.manjupets.auth.ui.AuthRoot
-import studio.manjupets.auth.ui.RoleHomeScreen
+import studio.manjupets.customer.ui.CustomerAppRoot
 import studio.manjupets.model.AppRole
 import studio.manjupets.ui.theme.ManjuPetsTheme
 
@@ -21,12 +21,7 @@ class MainActivity : ComponentActivity() {
                     allowCustomerSignUp = true,
                     allowStaffActivation = false,
                 ) { profile, viewModel ->
-                    RoleHomeScreen(
-                        title = "Customer",
-                        profile = profile,
-                        detail = "You are signed in. Catalogue and booking arrive in a later phase.",
-                        onSignOut = viewModel::signOut,
-                    )
+                    CustomerAppRoot(profile = profile, onSignOut = viewModel::signOut)
                 }
             }
         }

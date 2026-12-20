@@ -38,4 +38,4 @@ Do not commit those values. Payment secrets belong only in a trusted server envi
 
 ## Security rules
 
-`firebase/firestore.rules` now contains the Phase 2 role rules. Deploy them before storing real data. See `docs/PHASE2.md` for the first-admin bootstrap.
+`firebase/firestore.rules` contains the Phase 2 role rules and the Phase 3 customer catalogue and booking rules. Deploy them before storing real data. See `docs/PHASE2.md` for the first-admin bootstrap and `docs/PHASE3.md` for the catalogue documents the customer app reads.
