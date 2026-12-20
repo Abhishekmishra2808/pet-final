@@ -18,6 +18,12 @@ build/
 google-services.json
 firebase_options.dart
 
+# Manju Pets Studio
+manju-pets-studio/.gradle/
+manju-pets-studio/**/build/
+manju-pets-studio/local.properties
+manju-pets-studio/**/google-services.json
+
 # Node / NestJS
 node_modules/
 dist/

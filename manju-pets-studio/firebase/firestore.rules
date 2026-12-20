@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// Phase 1 placeholder. These rules deny all client access until Phase 2
+// adds role-based rules. Do not deploy this file as a production policy.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
