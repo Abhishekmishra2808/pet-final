@@ -1,5 +1,6 @@
 package studio.manjupets.auth.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -13,24 +14,32 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.launch
 import studio.manjupets.auth.SessionState
 import studio.manjupets.auth.SessionViewModel
 import studio.manjupets.model.AppRole
 import studio.manjupets.model.UserProfile
+import studio.manjupets.ui.StudioDarkHeroCard
+import studio.manjupets.ui.StudioSurfaceCard
+import studio.manjupets.ui.theme.InkSoft
 
 @Composable
 fun AuthRoot(
@@ -50,20 +59,20 @@ fun AuthRoot(
     when (val current = state) {
         SessionState.Loading -> CenterMessage("Checking sign-in…", showProgress = true)
         SessionState.FirebaseMissing -> CenterMessage(
-            "Firebase is not configured for this build. Add google-services.json and enable Email/Password sign-in. This screen does not simulate a login.",
+            "Firebase is not configured for this build. Add google-services.json and enable Google sign-in.",
         )
-        SessionState.SignedOut -> LoginForm(
+        SessionState.SignedOut -> GoogleSignInScreen(
             appName = appName,
             expectedRole = expectedRole,
-            allowCustomerSignUp = allowCustomerSignUp,
-            allowStaffActivation = allowStaffActivation,
             busy = busy,
             message = message,
-            onSignIn = viewModel::signIn,
-            onSignUp = viewModel::signUpCustomer,
-            onActivateStaff = viewModel::activateInvitedStaff,
+            onGoogleIdToken = viewModel::signInWithGoogle,
+            onError = viewModel::reportAuthError,
         )
-        is SessionState.Denied -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
+        is SessionState.Denied -> Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
             Text(current.message, style = MaterialTheme.typography.bodyLarge)
             Spacer(Modifier.height(16.dp))
             Button(onClick = viewModel::signOut) { Text("Back to sign-in") }
@@ -103,90 +112,104 @@ fun RoleHomeScreen(
 }
 
 @Composable
-private fun LoginForm(
+private fun GoogleSignInScreen(
     appName: String,
     expectedRole: AppRole,
-    allowCustomerSignUp: Boolean,
-    allowStaffActivation: Boolean,
     busy: Boolean,
     message: String?,
-    onSignIn: (String, String) -> Unit,
-    onSignUp: (String, String, String) -> Unit,
-    onActivateStaff: (String, String) -> Unit,
+    onGoogleIdToken: (String) -> Unit,
+    onError: (String) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var mode by remember { mutableStateOf("signin") }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(24.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(appName, style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            when (expectedRole) {
-                AppRole.CUSTOMER -> "Customer sign-in"
-                AppRole.STAFF -> "Staff sign-in. Only admin-invited accounts can enter."
-                AppRole.ADMIN -> "Admin sign-in"
-            },
-        )
-        Spacer(Modifier.height(16.dp))
-        if (mode == "signup") {
-            OutlinedTextField(name, { name = it }, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
-        }
-        OutlinedTextField(email, { email = it }, label = { Text("Email") }, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            password,
-            { password = it },
-            label = { Text("Password") },
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (message != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(message, color = MaterialTheme.colorScheme.error)
-        }
-        Spacer(Modifier.height(16.dp))
-        Button(
-            onClick = {
-                when (mode) {
-                    "signup" -> onSignUp(name, email, password)
-                    "activate" -> onActivateStaff(email, password)
-                    else -> onSignIn(email, password)
-                }
-            },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth(),
+    Surface(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(24.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.Center,
         ) {
-            Text(
-                when (mode) {
-                    "signup" -> "Create customer account"
-                    "activate" -> "Activate invited staff account"
-                    else -> "Sign in"
+            StudioDarkHeroCard(
+                badge = "MANJU PETS STUDIO",
+                title = appName,
+                subtitle = when (expectedRole) {
+                    AppRole.CUSTOMER -> "Sign in with your Gmail / Google account to book luxury pet care."
+                    AppRole.STAFF -> "Sign in with the Gmail account invited by your studio admin."
+                    AppRole.ADMIN -> "Sign in with your authorized studio admin Gmail account."
                 },
             )
+            Spacer(Modifier.height(20.dp))
+            StudioSurfaceCard {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            launchGoogleSignIn(context, onGoogleIdToken, onError)
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (busy) "Signing in…" else "Continue with Google (Gmail)")
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    when (expectedRole) {
+                        AppRole.CUSTOMER -> "New customers are automatically registered on first Gmail sign-in."
+                        AppRole.STAFF -> "Admin-invited Gmail accounts are automatically activated on first sign-in."
+                        AppRole.ADMIN -> "Admin access is verified against Firestore role rules."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkSoft,
+                )
+                if (message != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
-        if (allowCustomerSignUp) {
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = { mode = if (mode == "signup") "signin" else "signup" },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (mode == "signup") "Have an account? Sign in" else "Create a customer account") }
+    }
+}
+
+private suspend fun launchGoogleSignIn(
+    context: Context,
+    onGoogleIdToken: (String) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+    if (resId == 0) {
+        onError("Google Sign-In is not configured: default_web_client_id missing from google-services.json.")
+        return
+    }
+    val webClientId = context.getString(resId)
+    val googleIdOption = GetGoogleIdOption.Builder()
+        .setFilterByAuthorizedAccounts(false)
+        .setServerClientId(webClientId)
+        .setAutoSelectEnabled(false)
+        .build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(googleIdOption)
+        .build()
+
+    try {
+        val credentialManager = CredentialManager.create(context)
+        val result = credentialManager.getCredential(context = context, request = request)
+        val credential = result.credential
+        if (credential is CustomCredential &&
+            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+        ) {
+            val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
+            onGoogleIdToken(googleCred.idToken)
+        } else {
+            onError("Unexpected credential type returned by Google Sign-In.")
         }
-        if (allowStaffActivation) {
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = { mode = if (mode == "activate") "signin" else "activate" },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (mode == "activate") "Already activated? Sign in" else "Activate an admin invite") }
-        }
+    } catch (_: GetCredentialCancellationException) {
+        // User cancelled the account picker; no error needed.
+    } catch (_: NoCredentialException) {
+        onError("No Google account found on this device. Add a Gmail account in Android Settings and try again.")
+    } catch (error: Exception) {
+        onError(error.message ?: "Google Sign-In failed.")
     }
 }
 

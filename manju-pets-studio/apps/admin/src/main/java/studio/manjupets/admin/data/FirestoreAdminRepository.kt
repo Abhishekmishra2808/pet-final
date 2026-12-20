@@ -1,0 +1,1022 @@
+package studio.manjupets.admin.data
+
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.tasks.await
+import studio.manjupets.common.AppResult
+import studio.manjupets.firebase.FirebaseStatus
+import studio.manjupets.model.AdminAuditLog
+import studio.manjupets.model.AppRole
+import studio.manjupets.model.AssignmentStatus
+import studio.manjupets.model.AvailabilitySlot
+import studio.manjupets.model.BookingAssignment
+import studio.manjupets.model.BookingLifecycle
+import studio.manjupets.model.BookingStatus
+import studio.manjupets.model.BookingStatusHistoryEntry
+import studio.manjupets.model.BusinessContact
+import studio.manjupets.model.CatalogueInputValidator
+import studio.manjupets.model.CatalogueService
+import studio.manjupets.model.CustomerBooking
+import studio.manjupets.model.CustomerSummary
+import studio.manjupets.model.DashboardMetrics
+import studio.manjupets.model.DashboardMetricsCalculator
+import studio.manjupets.model.PetProfile
+import studio.manjupets.model.PetType
+import studio.manjupets.model.PublishedReview
+import studio.manjupets.model.ServiceAddress
+import studio.manjupets.model.ServiceAddonOffer
+import studio.manjupets.model.ServiceArea
+import studio.manjupets.model.ServiceCategory
+import studio.manjupets.model.ServicePackageOffer
+import studio.manjupets.model.StaffInviteRecord
+import studio.manjupets.model.StaffJobRole
+import studio.manjupets.model.StaffProfile
+import studio.manjupets.model.StudioOffer
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class FirestoreAdminRepository @Inject constructor(
+    private val firebaseStatus: FirebaseStatus,
+) : AdminRepository {
+    override val firebaseConfigured: Boolean
+        get() = firebaseStatus.isConfigured()
+
+    override suspend fun loadDashboardMetrics(): AppResult<DashboardMetrics> = guarded {
+        requireAdminUid()
+        val bookings = loadAllBookingsOrThrow()
+        val customers = loadAllCustomersOrThrow()
+        val staff = loadAllStaffOrThrow()
+        DashboardMetricsCalculator.compute(bookings, customers, staff)
+    }
+
+    override suspend fun loadBookings(): AppResult<List<CustomerBooking>> = guarded {
+        requireAdminUid()
+        loadAllBookingsOrThrow()
+    }
+
+    override suspend fun loadBookingDetail(bookingId: String): AppResult<BookingDetailSnapshot> = guarded {
+        requireAdminUid()
+        val bookingDoc = db().collection("bookings").document(bookingId).get().await()
+        val booking = bookingDoc.toBooking() ?: error("Booking not found.")
+        val assignmentDoc = db().collection("booking_assignments").document(bookingId).get().await()
+        val assignment = if (assignmentDoc.exists()) assignmentDoc.toAssignment() else null
+        val history = db().collection("booking_status_history")
+            .whereEqualTo("bookingId", bookingId)
+            .get()
+            .await()
+            .documents
+            .mapNotNull { it.toHistoryEntry() }
+            .sortedByDescending { it.timestampMillis }
+        val activeStaff = loadAllStaffOrThrow().filter { it.active }
+        val activeSlots = db().collection("availability_slots")
+            .whereEqualTo("active", true)
+            .get()
+            .await()
+            .documents
+            .mapNotNull { it.toSlot() }
+            .sortedWith(compareBy({ it.date }, { it.startTime }))
+        BookingDetailSnapshot(
+            booking = booking,
+            assignment = assignment,
+            history = history,
+            activeStaff = activeStaff,
+            activeSlots = activeSlots,
+        )
+    }
+
+    override suspend fun transitionBookingStatus(
+        bookingId: String,
+        newStatus: BookingStatus,
+        reason: String,
+    ): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        if (BookingLifecycle.isServerOnlyTarget(newStatus)) {
+            error("${newStatus.name} can only be set by trusted server-side payment verification.")
+        }
+        val trimmedReason = reason.trim()
+        if (BookingLifecycle.requiresReason(newStatus) && trimmedReason.isEmpty()) {
+            error("Provide a reason for changing status to ${newStatus.name}.")
+        }
+        val bookingRef = db().collection("bookings").document(bookingId)
+        val booking = bookingRef.get().await().toBooking() ?: error("Booking not found.")
+        if (!BookingLifecycle.canTransition(booking.status, newStatus, AppRole.ADMIN)) {
+            error("Cannot move booking from ${booking.status.name} to ${newStatus.name}.")
+        }
+        val now = Timestamp.now()
+        bookingRef.update(
+            mapOf(
+                "status" to newStatus.name,
+                "updatedAt" to now,
+            ),
+        ).await()
+
+        val assignmentRef = db().collection("booking_assignments").document(bookingId)
+        val assignmentSnap = assignmentRef.get().await()
+        if (assignmentSnap.exists()) {
+            assignmentRef.update(
+                mapOf(
+                    "bookingStatus" to newStatus.name,
+                    "updatedAt" to now,
+                ),
+            ).await()
+        }
+
+        appendStatusHistory(
+            bookingId = bookingId,
+            customerId = booking.customerId,
+            staffId = booking.assignedStaffId,
+            previousStatus = booking.status.name,
+            newStatus = newStatus.name,
+            actorUid = adminUid,
+            reason = trimmedReason.ifEmpty { "Admin updated status to ${newStatus.name}." },
+        )
+        writeAuditLog(
+            actorUid = adminUid,
+            action = "BOOKING_STATUS_${newStatus.name}",
+            targetCollection = "bookings",
+            targetId = bookingId,
+            summary = "Changed booking $bookingId from ${booking.status.name} to ${newStatus.name}. $trimmedReason".trim(),
+        )
+    }
+
+    override suspend fun assignStaffToBooking(
+        bookingId: String,
+        staffId: String,
+        notes: String,
+    ): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        val bookingRef = db().collection("bookings").document(bookingId)
+        val booking = bookingRef.get().await().toBooking() ?: error("Booking not found.")
+        if (!BookingLifecycle.canAssignStaff(booking.status)) {
+            error("Approve the booking before assigning staff.")
+        }
+        val staffDoc = db().collection("staff").document(staffId).get().await()
+        val staff = staffDoc.toStaffProfile() ?: error("Selected staff member was not found.")
+        if (!staff.active) error("Disabled staff members cannot be assigned.")
+
+        // Best-effort client conflict check; strict atomic double-booking prevention requires a server transaction runner.
+        val existingAssignments = db().collection("booking_assignments")
+            .whereEqualTo("staffId", staffId)
+            .whereEqualTo("scheduledDate", booking.scheduledDate)
+            .get()
+            .await()
+            .documents
+            .mapNotNull { it.toAssignment() }
+        val conflict = existingAssignments.firstOrNull {
+            it.bookingId != bookingId &&
+                it.scheduledStart == booking.scheduledStart &&
+                it.assignmentStatus != AssignmentStatus.REJECTED &&
+                it.bookingStatus !in setOf(
+                    BookingStatus.CANCELLED,
+                    BookingStatus.REJECTED,
+                    BookingStatus.COMPLETED,
+                    BookingStatus.REFUNDED,
+                )
+        }
+        if (conflict != null) {
+            error("${staff.displayName} is already assigned to booking ${conflict.bookingId} at ${booking.scheduledDate} ${booking.scheduledStart}.")
+        }
+
+        val customerSnap = db().collection("customers").document(booking.customerId).get().await()
+        val customerName = booking.customerName.ifBlank {
+            customerSnap.getString("displayName").orEmpty().ifBlank { "Customer" }
+        }
+        val targetStatus = if (booking.status == BookingStatus.APPROVED) BookingStatus.ASSIGNED else booking.status
+        val now = Timestamp.now()
+
+        db().collection("booking_assignments").document(bookingId).set(
+            mapOf(
+                "bookingId" to bookingId,
+                "customerId" to booking.customerId,
+                "customerName" to customerName,
+                "staffId" to staff.uid,
+                "staffName" to staff.displayName,
+                "scheduledDate" to booking.scheduledDate,
+                "scheduledStart" to booking.scheduledStart,
+                "serviceName" to booking.serviceName,
+                "petName" to booking.petName,
+                "petType" to booking.petType,
+                "breed" to booking.breed,
+                "addressSummary" to booking.addressSummary,
+                "specialInstructions" to booking.specialInstructions,
+                "bookingStatus" to targetStatus.name,
+                "assignmentStatus" to AssignmentStatus.PENDING.name,
+                "notes" to notes.trim(),
+                "assignedBy" to adminUid,
+                "updatedAt" to now,
+                "createdAt" to now,
+            ),
+        ).await()
+
+        bookingRef.update(
+            mapOf(
+                "status" to targetStatus.name,
+                "assignedStaffId" to staff.uid,
+                "assignedStaffName" to staff.displayName,
+                "customerName" to customerName,
+                "updatedAt" to now,
+            ),
+        ).await()
+
+        appendStatusHistory(
+            bookingId = bookingId,
+            customerId = booking.customerId,
+            staffId = staff.uid,
+            previousStatus = booking.status.name,
+            newStatus = targetStatus.name,
+            actorUid = adminUid,
+            reason = "Assigned staff ${staff.displayName}. ${notes.trim()}".trim(),
+        )
+        writeAuditLog(
+            actorUid = adminUid,
+            action = "BOOKING_ASSIGN_STAFF",
+            targetCollection = "bookings",
+            targetId = bookingId,
+            summary = "Assigned ${staff.displayName} (${staff.uid}) to booking $bookingId.",
+        )
+    }
+
+    override suspend fun rescheduleBooking(
+        bookingId: String,
+        slotId: String,
+        reason: String,
+    ): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        val bookingRef = db().collection("bookings").document(bookingId)
+        val booking = bookingRef.get().await().toBooking() ?: error("Booking not found.")
+        if (!BookingLifecycle.canReschedule(booking.status)) {
+            error("Bookings in ${booking.status.name} status cannot be rescheduled.")
+        }
+        val slot = db().collection("availability_slots").document(slotId).get().await().toSlot()
+            ?: error("Selected availability slot was not found.")
+        if (!slot.active) error("Selected availability slot is inactive.")
+        if (slot.serviceId.isNotBlank() && slot.serviceId != booking.serviceId) {
+            error("Selected slot does not match this booking's service.")
+        }
+
+        val now = Timestamp.now()
+        bookingRef.update(
+            mapOf(
+                "slotId" to slot.id,
+                "scheduledDate" to slot.date,
+                "scheduledStart" to slot.startTime,
+                "updatedAt" to now,
+            ),
+        ).await()
+
+        val assignmentRef = db().collection("booking_assignments").document(bookingId)
+        if (assignmentRef.get().await().exists()) {
+            assignmentRef.update(
+                mapOf(
+                    "scheduledDate" to slot.date,
+                    "scheduledStart" to slot.startTime,
+                    "updatedAt" to now,
+                ),
+            ).await()
+        }
+
+        val detail = "Rescheduled from ${booking.scheduledDate} ${booking.scheduledStart} to ${slot.date} ${slot.startTime}. ${reason.trim()}".trim()
+        appendStatusHistory(
+            bookingId = bookingId,
+            customerId = booking.customerId,
+            staffId = booking.assignedStaffId,
+            previousStatus = booking.status.name,
+            newStatus = booking.status.name,
+            actorUid = adminUid,
+            reason = detail,
+        )
+        writeAuditLog(
+            actorUid = adminUid,
+            action = "BOOKING_RESCHEDULE",
+            targetCollection = "bookings",
+            targetId = bookingId,
+            summary = detail,
+        )
+    }
+
+    override suspend fun loadCatalogue(): AppResult<AdminCatalogueSnapshot> = guarded {
+        requireAdminUid()
+        val categories = db().collection("service_categories").get().await()
+            .documents.mapNotNull { it.toCategory() }
+            .sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase() }))
+        val services = db().collection("services").get().await()
+            .documents.mapNotNull { it.toService() }
+            .sortedBy { it.name.lowercase() }
+        val packages = db().collection("service_packages").get().await()
+            .documents.mapNotNull { it.toPackage() }
+            .sortedBy { it.name.lowercase() }
+        val addons = db().collection("service_addons").get().await()
+            .documents.mapNotNull { it.toAddon() }
+            .sortedBy { it.name.lowercase() }
+        AdminCatalogueSnapshot(categories, services, packages, addons)
+    }
+
+    override suspend fun saveCategory(category: ServiceCategory): AppResult<String> = guarded {
+        val adminUid = requireAdminUid()
+        CatalogueInputValidator.validateCategory(category.name, category.sortOrder)?.let { error(it) }
+        val now = Timestamp.now()
+        val payload = mapOf(
+            "name" to category.name.trim(),
+            "sortOrder" to category.sortOrder,
+            "active" to category.active,
+            "updatedAt" to now,
+        )
+        val id = if (category.id.isBlank()) {
+            db().collection("service_categories").add(payload + ("createdAt" to now)).await().id
+        } else {
+            db().collection("service_categories").document(category.id).set(payload).await()
+            category.id
+        }
+        writeAuditLog(adminUid, "SAVE_CATEGORY", "service_categories", id, "Saved category ${category.name.trim()}.")
+        id
+    }
+
+    override suspend fun saveService(service: CatalogueService): AppResult<String> = guarded {
+        val adminUid = requireAdminUid()
+        CatalogueInputValidator.validateService(
+            name = service.name,
+            categoryId = service.categoryId,
+            durationMinutes = service.durationMinutes,
+            priceMinorUnits = service.priceMinorUnits,
+            currencyCode = service.currencyCode,
+        )?.let { error(it) }
+        val now = Timestamp.now()
+        val payload = mapOf(
+            "categoryId" to service.categoryId.trim(),
+            "name" to service.name.trim(),
+            "description" to service.description.trim(),
+            "petTypes" to service.petTypes.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct(),
+            "durationMinutes" to service.durationMinutes,
+            "priceMinorUnits" to service.priceMinorUnits,
+            "currencyCode" to service.currencyCode.trim().uppercase(),
+            "active" to service.active,
+            "featured" to service.featured,
+            "updatedAt" to now,
+        )
+        val id = if (service.id.isBlank()) {
+            db().collection("services").add(payload + ("createdAt" to now)).await().id
+        } else {
+            db().collection("services").document(service.id).set(payload).await()
+            service.id
+        }
+        writeAuditLog(
+            adminUid,
+            "SAVE_SERVICE",
+            "services",
+            id,
+            "Saved service ${service.name.trim()} (${service.currencyCode.uppercase()} ${service.priceMinorUnits}).",
+        )
+        id
+    }
+
+    override suspend fun toggleServiceActive(serviceId: String, active: Boolean): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        db().collection("services").document(serviceId).update(
+            mapOf("active" to active, "updatedAt" to Timestamp.now()),
+        ).await()
+        writeAuditLog(adminUid, "TOGGLE_SERVICE", "services", serviceId, "Set active=$active for service $serviceId.")
+    }
+
+    override suspend fun savePackage(pack: ServicePackageOffer): AppResult<String> = guarded {
+        val adminUid = requireAdminUid()
+        CatalogueInputValidator.validatePackage(pack.name, pack.priceMinorUnits, pack.currencyCode)?.let { error(it) }
+        val now = Timestamp.now()
+        val payload = mapOf(
+            "name" to pack.name.trim(),
+            "description" to pack.description.trim(),
+            "serviceIds" to pack.serviceIds.distinct(),
+            "priceMinorUnits" to pack.priceMinorUnits,
+            "currencyCode" to pack.currencyCode.trim().uppercase(),
+            "active" to pack.active,
+            "popular" to pack.popular,
+            "updatedAt" to now,
+        )
+        val id = if (pack.id.isBlank()) {
+            db().collection("service_packages").add(payload + ("createdAt" to now)).await().id
+        } else {
+            db().collection("service_packages").document(pack.id).set(payload).await()
+            pack.id
+        }
+        writeAuditLog(adminUid, "SAVE_PACKAGE", "service_packages", id, "Saved package ${pack.name.trim()}.")
+        id
+    }
+
+    override suspend fun saveAddon(addon: ServiceAddonOffer): AppResult<String> = guarded {
+        val adminUid = requireAdminUid()
+        CatalogueInputValidator.validateAddon(addon.name, addon.priceMinorUnits, addon.currencyCode)?.let { error(it) }
+        val now = Timestamp.now()
+        val payload = mapOf(
+            "name" to addon.name.trim(),
+            "serviceIds" to addon.serviceIds.distinct(),
+            "priceMinorUnits" to addon.priceMinorUnits,
+            "currencyCode" to addon.currencyCode.trim().uppercase(),
+            "active" to addon.active,
+            "updatedAt" to now,
+        )
+        val id = if (addon.id.isBlank()) {
+            db().collection("service_addons").add(payload + ("createdAt" to now)).await().id
+        } else {
+            db().collection("service_addons").document(addon.id).set(payload).await()
+            addon.id
+        }
+        writeAuditLog(adminUid, "SAVE_ADDON", "service_addons", id, "Saved add-on ${addon.name.trim()}.")
+        id
+    }
+
+    override suspend fun loadPeople(): AppResult<PeopleSnapshot> = guarded {
+        requireAdminUid()
+        val customers = loadAllCustomersOrThrow()
+        val staff = loadAllStaffOrThrow()
+        val invites = db().collection("staff_invites").get().await()
+            .documents.mapNotNull { it.toStaffInvite() }
+            .sortedBy { it.email }
+        PeopleSnapshot(customers, staff, invites)
+    }
+
+    override suspend fun loadCustomerDetail(customerId: String): AppResult<CustomerDetailSnapshot> = guarded {
+        requireAdminUid()
+        val customerDoc = db().collection("customers").document(customerId).get().await()
+        val userDoc = db().collection("users").document(customerId).get().await()
+        val customer = CustomerSummary(
+            uid = customerId,
+            displayName = customerDoc.getString("displayName")
+                ?: userDoc.getString("displayName")
+                ?: "Customer",
+            email = customerDoc.getString("email")
+                ?: userDoc.getString("email")
+                ?: "",
+            phone = customerDoc.getString("phone").orEmpty(),
+            disabled = userDoc.getBoolean("disabled") == true,
+        )
+        val pets = db().collection("pets").whereEqualTo("customerId", customerId).get().await()
+            .documents.mapNotNull { it.toPet() }
+            .sortedBy { it.name.lowercase() }
+        val addresses = db().collection("addresses").whereEqualTo("customerId", customerId).get().await()
+            .documents.mapNotNull { it.toAddress() }
+            .sortedBy { it.label.lowercase() }
+        val bookings = db().collection("bookings").whereEqualTo("customerId", customerId).get().await()
+            .documents.mapNotNull { it.toBooking() }
+            .sortedWith(compareByDescending<CustomerBooking> { it.scheduledDate }.thenByDescending { it.scheduledStart })
+        CustomerDetailSnapshot(customer, pets, addresses, bookings)
+    }
+
+    override suspend fun inviteStaff(email: String, staffRole: StaffJobRole): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        val normalized = email.trim().lowercase()
+        if (!normalized.contains("@")) error("Enter a valid staff email address.")
+        db().collection("staff_invites").document(normalized).set(
+            mapOf(
+                "email" to normalized,
+                "staffRole" to staffRole.name,
+                "claimed" to false,
+                "invitedBy" to adminUid,
+                "createdAt" to Timestamp.now(),
+            ),
+        ).await()
+        writeAuditLog(adminUid, "INVITE_STAFF", "staff_invites", normalized, "Invited $normalized as ${staffRole.name}.")
+    }
+
+    override suspend fun saveStaffProfile(staff: StaffProfile): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        if (staff.uid.isBlank()) error("Staff UID is required.")
+        if (staff.displayName.trim().isEmpty()) error("Enter staff display name.")
+        val now = Timestamp.now()
+        db().collection("staff").document(staff.uid).update(
+            mapOf(
+                "displayName" to staff.displayName.trim(),
+                "staffRole" to staff.staffRole.name,
+                "phone" to staff.phone.trim(),
+                "specializations" to staff.specializations.map { it.trim() }.filter { it.isNotEmpty() },
+                "availabilityNote" to staff.availabilityNote.trim(),
+                "active" to staff.active,
+                "updatedAt" to now,
+            ),
+        ).await()
+        db().collection("users").document(staff.uid).update(
+            mapOf(
+                "displayName" to staff.displayName.trim(),
+                "disabled" to !staff.active,
+                "updatedAt" to now,
+            ),
+        ).await()
+        writeAuditLog(
+            adminUid,
+            "UPDATE_STAFF",
+            "staff",
+            staff.uid,
+            "Updated staff ${staff.displayName.trim()} (${staff.staffRole.name}, active=${staff.active}).",
+        )
+    }
+
+    override suspend fun setStaffEnabled(staffUid: String, enabled: Boolean): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        val now = Timestamp.now()
+        db().collection("staff").document(staffUid).update(
+            mapOf("active" to enabled, "updatedAt" to now),
+        ).await()
+        db().collection("users").document(staffUid).update(
+            mapOf("disabled" to !enabled, "updatedAt" to now),
+        ).await()
+        writeAuditLog(
+            adminUid,
+            if (enabled) "ENABLE_STAFF" else "DISABLE_STAFF",
+            "staff",
+            staffUid,
+            "Set staff $staffUid active=$enabled.",
+        )
+    }
+
+    override suspend fun loadStaffAssignments(staffUid: String): AppResult<List<BookingAssignment>> = guarded {
+        requireAdminUid()
+        db().collection("booking_assignments")
+            .whereEqualTo("staffId", staffUid)
+            .get()
+            .await()
+            .documents
+            .mapNotNull { it.toAssignment() }
+            .sortedWith(compareByDescending<BookingAssignment> { it.scheduledDate }.thenByDescending { it.scheduledStart })
+    }
+
+    override suspend fun loadStudioOps(): AppResult<AdminStudioSnapshot> = guarded {
+        requireAdminUid()
+        val slots = db().collection("availability_slots").get().await()
+            .documents.mapNotNull { it.toSlot() }
+            .sortedWith(compareByDescending<AvailabilitySlot> { it.date }.thenBy { it.startTime })
+        val areas = db().collection("service_areas").get().await()
+            .documents.mapNotNull { it.toServiceArea() }
+            .sortedBy { it.name.lowercase() }
+        val offers = db().collection("offers").get().await()
+            .documents.mapNotNull { it.toOffer() }
+            .sortedBy { it.title.lowercase() }
+        val reviews = db().collection("reviews").get().await()
+            .documents.mapNotNull { it.toReview() }
+        val contactSnap = db().collection("business_profile").document("studio").get().await()
+        val contact = if (contactSnap.exists()) contactSnap.toContact() else null
+        val auditLogs = db().collection("admin_audit_logs").get().await()
+            .documents.mapNotNull { it.toAuditLog() }
+            .sortedByDescending { it.timestampMillis }
+            .take(50)
+        AdminStudioSnapshot(slots, areas, offers, reviews, contact, auditLogs)
+    }
+
+    override suspend fun saveSlot(slot: AvailabilitySlot): AppResult<String> = guarded {
+        val adminUid = requireAdminUid()
+        CatalogueInputValidator.validateSlot(slot.date, slot.startTime, slot.endTime)?.let { error(it) }
+        val now = Timestamp.now()
+        val payload = mapOf(
+            "date" to slot.date.trim(),
+            "startTime" to slot.startTime.trim(),
+            "endTime" to slot.endTime.trim(),
+            "serviceId" to slot.serviceId.trim(),
+            "active" to slot.active,
+            "updatedAt" to now,
+        )
+        val id = if (slot.id.isBlank()) {
+            db().collection("availability_slots").add(payload + ("createdAt" to now)).await().id
+        } else {
+            db().collection("availability_slots").document(slot.id).set(payload).await()
+            slot.id
+        }
+        writeAuditLog(adminUid, "SAVE_SLOT", "availability_slots", id, "Saved slot ${slot.date} ${slot.startTime}.")
+        id
+    }
+
+    override suspend fun toggleSlotActive(slotId: String, active: Boolean): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        db().collection("availability_slots").document(slotId).update(
+            mapOf("active" to active, "updatedAt" to Timestamp.now()),
+        ).await()
+        writeAuditLog(adminUid, "TOGGLE_SLOT", "availability_slots", slotId, "Set slot $slotId active=$active.")
+    }
+
+    override suspend fun saveServiceArea(area: ServiceArea): AppResult<String> = guarded {
+        val adminUid = requireAdminUid()
+        CatalogueInputValidator.validateServiceArea(area.name, area.city, area.pincodes)?.let { error(it) }
+        val now = Timestamp.now()
+        val cleanedPincodes = area.pincodes.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val payload = mapOf(
+            "name" to area.name.trim(),
+            "city" to area.city.trim(),
+            "pincodes" to cleanedPincodes,
+            "active" to area.active,
+            "updatedAt" to now,
+        )
+        val id = if (area.id.isBlank()) {
+            db().collection("service_areas").add(payload + ("createdAt" to now)).await().id
+        } else {
+            db().collection("service_areas").document(area.id).set(payload).await()
+            area.id
+        }
+        writeAuditLog(adminUid, "SAVE_SERVICE_AREA", "service_areas", id, "Saved service area ${area.name.trim()}.")
+        id
+    }
+
+    override suspend fun saveOffer(offer: StudioOffer): AppResult<String> = guarded {
+        val adminUid = requireAdminUid()
+        if (offer.title.trim().isEmpty()) error("Enter an offer title.")
+        val now = Timestamp.now()
+        val payload = mapOf(
+            "title" to offer.title.trim(),
+            "description" to offer.description.trim(),
+            "active" to offer.active,
+            "updatedAt" to now,
+        )
+        val id = if (offer.id.isBlank()) {
+            db().collection("offers").add(payload + ("createdAt" to now)).await().id
+        } else {
+            db().collection("offers").document(offer.id).set(payload).await()
+            offer.id
+        }
+        writeAuditLog(adminUid, "SAVE_OFFER", "offers", id, "Saved offer ${offer.title.trim()}.")
+        id
+    }
+
+    override suspend fun setReviewPublished(reviewId: String, published: Boolean): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        db().collection("reviews").document(reviewId).update(
+            mapOf("published" to published, "updatedAt" to Timestamp.now()),
+        ).await()
+        writeAuditLog(adminUid, "MODERATE_REVIEW", "reviews", reviewId, "Set review $reviewId published=$published.")
+    }
+
+    override suspend fun saveBusinessContact(contact: BusinessContact): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        if (contact.studioName.trim().isEmpty()) error("Enter studio name.")
+        db().collection("business_profile").document("studio").set(
+            mapOf(
+                "studioName" to contact.studioName.trim(),
+                "phone" to contact.phone.trim(),
+                "email" to contact.email.trim(),
+                "address" to contact.address.trim(),
+                "supportNote" to contact.supportNote.trim(),
+                "updatedAt" to Timestamp.now(),
+            ),
+        ).await()
+        writeAuditLog(adminUid, "SAVE_STUDIO_PROFILE", "business_profile", "studio", "Updated studio contact profile.")
+    }
+
+    private suspend fun loadAllBookingsOrThrow(): List<CustomerBooking> =
+        db().collection("bookings").get().await()
+            .documents.mapNotNull { it.toBooking() }
+            .sortedWith(compareByDescending<CustomerBooking> { it.scheduledDate }.thenByDescending { it.scheduledStart })
+
+    private suspend fun loadAllCustomersOrThrow(): List<CustomerSummary> {
+        val customerDocs = db().collection("customers").get().await().documents
+        return customerDocs.map { doc ->
+            CustomerSummary(
+                uid = doc.id,
+                displayName = doc.getString("displayName").orEmpty().ifBlank { "Customer" },
+                email = doc.getString("email").orEmpty(),
+                phone = doc.getString("phone").orEmpty(),
+            )
+        }.sortedBy { it.displayName.lowercase() }
+    }
+
+    private suspend fun loadAllStaffOrThrow(): List<StaffProfile> =
+        db().collection("staff").get().await()
+            .documents.mapNotNull { it.toStaffProfile() }
+            .sortedBy { it.displayName.lowercase() }
+
+    private suspend fun appendStatusHistory(
+        bookingId: String,
+        customerId: String,
+        staffId: String,
+        previousStatus: String,
+        newStatus: String,
+        actorUid: String,
+        reason: String,
+    ) {
+        db().collection("booking_status_history").add(
+            mapOf(
+                "bookingId" to bookingId,
+                "customerId" to customerId,
+                "staffId" to staffId,
+                "previousStatus" to previousStatus,
+                "newStatus" to newStatus,
+                "changedBy" to actorUid,
+                "reason" to reason,
+                "createdAt" to Timestamp.now(),
+            ),
+        ).await()
+    }
+
+    private suspend fun writeAuditLog(
+        actorUid: String,
+        action: String,
+        targetCollection: String,
+        targetId: String,
+        summary: String,
+    ) {
+        runCatching {
+            db().collection("admin_audit_logs").add(
+                mapOf(
+                    "actorUid" to actorUid,
+                    "action" to action,
+                    "targetCollection" to targetCollection,
+                    "targetId" to targetId,
+                    "summary" to summary,
+                    "createdAt" to Timestamp.now(),
+                ),
+            ).await()
+        }
+    }
+
+    private suspend fun <T> guarded(block: suspend () -> T): AppResult<T> {
+        if (!firebaseConfigured) {
+            return AppResult.Failure(
+                "Firebase is not configured. Add apps/admin/google-services.json before using admin operations.",
+            )
+        }
+        return try {
+            AppResult.Success(block())
+        } catch (error: Exception) {
+            AppResult.Failure(error.message ?: "Admin request failed.", error)
+        }
+    }
+
+    private fun db(): FirebaseFirestore = FirebaseFirestore.getInstance()
+
+    private fun requireAdminUid(): String =
+        FirebaseAuth.getInstance().currentUser?.uid ?: error("Admin sign-in is required.")
+
+    private fun DocumentSnapshot.toBooking(): CustomerBooking? {
+        if (!exists()) return null
+        val status = runCatching { BookingStatus.valueOf(getString("status").orEmpty()) }.getOrNull() ?: return null
+        val amount = number("amountMinorUnits") ?: 0L
+        return CustomerBooking(
+            id = id,
+            customerId = getString("customerId").orEmpty(),
+            petId = getString("petId").orEmpty(),
+            petName = getString("petName").orEmpty(),
+            petType = getString("petType").orEmpty(),
+            breed = getString("breed").orEmpty(),
+            serviceId = getString("serviceId").orEmpty(),
+            serviceName = getString("serviceName").orEmpty(),
+            packageId = getString("packageId").orEmpty(),
+            packageName = getString("packageName").orEmpty(),
+            addonIds = stringList("addonIds"),
+            addonNames = stringList("addonNames"),
+            slotId = getString("slotId").orEmpty(),
+            scheduledDate = getString("scheduledDate").orEmpty(),
+            scheduledStart = getString("scheduledStart").orEmpty(),
+            addressId = getString("addressId").orEmpty(),
+            addressSummary = getString("addressSummary").orEmpty(),
+            specialInstructions = getString("specialInstructions").orEmpty(),
+            status = status,
+            amountMinorUnits = amount,
+            currencyCode = getString("currencyCode").orEmpty(),
+            assignedStaffId = getString("assignedStaffId").orEmpty(),
+            assignedStaffName = getString("assignedStaffName").orEmpty(),
+            customerName = getString("customerName").orEmpty(),
+            customerEmail = getString("customerEmail").orEmpty(),
+        )
+    }
+
+    private fun DocumentSnapshot.toAssignment(): BookingAssignment? {
+        if (!exists()) return null
+        val bookingStatus = runCatching {
+            BookingStatus.valueOf(getString("bookingStatus").orEmpty())
+        }.getOrDefault(BookingStatus.ASSIGNED)
+        val assignStatus = runCatching {
+            AssignmentStatus.valueOf(getString("assignmentStatus").orEmpty())
+        }.getOrDefault(AssignmentStatus.PENDING)
+        return BookingAssignment(
+            bookingId = getString("bookingId").orEmpty().ifBlank { id },
+            customerId = getString("customerId").orEmpty(),
+            customerName = getString("customerName").orEmpty(),
+            staffId = getString("staffId").orEmpty(),
+            staffName = getString("staffName").orEmpty(),
+            scheduledDate = getString("scheduledDate").orEmpty(),
+            scheduledStart = getString("scheduledStart").orEmpty(),
+            serviceName = getString("serviceName").orEmpty(),
+            petName = getString("petName").orEmpty(),
+            petType = getString("petType").orEmpty(),
+            breed = getString("breed").orEmpty(),
+            addressSummary = getString("addressSummary").orEmpty(),
+            specialInstructions = getString("specialInstructions").orEmpty(),
+            bookingStatus = bookingStatus,
+            assignmentStatus = assignStatus,
+            notes = getString("notes").orEmpty(),
+        )
+    }
+
+    private fun DocumentSnapshot.toHistoryEntry(): BookingStatusHistoryEntry? {
+        if (!exists()) return null
+        return BookingStatusHistoryEntry(
+            id = id,
+            bookingId = getString("bookingId").orEmpty(),
+            customerId = getString("customerId").orEmpty(),
+            staffId = getString("staffId").orEmpty(),
+            previousStatus = getString("previousStatus").orEmpty(),
+            newStatus = getString("newStatus").orEmpty(),
+            changedBy = getString("changedBy").orEmpty(),
+            reason = getString("reason").orEmpty(),
+            timestampMillis = getTimestamp("createdAt")?.toDate()?.time ?: 0L,
+        )
+    }
+
+    private fun DocumentSnapshot.toCategory(): ServiceCategory? {
+        val name = getString("name")?.trim().orEmpty()
+        if (!exists() || name.isEmpty()) return null
+        return ServiceCategory(
+            id = id,
+            name = name,
+            sortOrder = (getLong("sortOrder") ?: 0L).toInt(),
+            active = getBoolean("active") == true,
+        )
+    }
+
+    private fun DocumentSnapshot.toService(): CatalogueService? {
+        val name = getString("name")?.trim().orEmpty()
+        val price = number("priceMinorUnits") ?: return null
+        if (!exists() || name.isEmpty()) return null
+        return CatalogueService(
+            id = id,
+            categoryId = getString("categoryId").orEmpty(),
+            name = name,
+            description = getString("description").orEmpty(),
+            petTypes = stringList("petTypes"),
+            durationMinutes = (getLong("durationMinutes") ?: 0L).toInt(),
+            priceMinorUnits = price,
+            currencyCode = getString("currencyCode").orEmpty(),
+            active = getBoolean("active") == true,
+            featured = getBoolean("featured") == true,
+        )
+    }
+
+    private fun DocumentSnapshot.toPackage(): ServicePackageOffer? {
+        val name = getString("name")?.trim().orEmpty()
+        val price = number("priceMinorUnits") ?: return null
+        if (!exists() || name.isEmpty()) return null
+        return ServicePackageOffer(
+            id = id,
+            name = name,
+            description = getString("description").orEmpty(),
+            serviceIds = stringList("serviceIds"),
+            priceMinorUnits = price,
+            currencyCode = getString("currencyCode").orEmpty(),
+            active = getBoolean("active") == true,
+            popular = getBoolean("popular") == true,
+        )
+    }
+
+    private fun DocumentSnapshot.toAddon(): ServiceAddonOffer? {
+        val name = getString("name")?.trim().orEmpty()
+        val price = number("priceMinorUnits") ?: return null
+        if (!exists() || name.isEmpty()) return null
+        return ServiceAddonOffer(
+            id = id,
+            name = name,
+            serviceIds = stringList("serviceIds"),
+            priceMinorUnits = price,
+            currencyCode = getString("currencyCode").orEmpty(),
+            active = getBoolean("active") == true,
+        )
+    }
+
+    private fun DocumentSnapshot.toStaffProfile(): StaffProfile? {
+        if (!exists()) return null
+        val email = getString("email").orEmpty()
+        val role = runCatching { StaffJobRole.valueOf(getString("staffRole").orEmpty()) }
+            .getOrDefault(StaffJobRole.GROOMER)
+        return StaffProfile(
+            uid = id,
+            email = email,
+            displayName = getString("displayName").orEmpty().ifBlank { email.substringBefore("@") },
+            staffRole = role,
+            phone = getString("phone").orEmpty(),
+            specializations = stringList("specializations"),
+            active = getBoolean("active") != false,
+            availabilityNote = getString("availabilityNote").orEmpty(),
+        )
+    }
+
+    private fun DocumentSnapshot.toStaffInvite(): StaffInviteRecord? {
+        if (!exists()) return null
+        val role = runCatching { StaffJobRole.valueOf(getString("staffRole").orEmpty()) }
+            .getOrDefault(StaffJobRole.GROOMER)
+        return StaffInviteRecord(
+            email = getString("email").orEmpty().ifBlank { id },
+            staffRole = role,
+            invitedBy = getString("invitedBy").orEmpty(),
+            claimed = getBoolean("claimed") == true,
+            claimedBy = getString("claimedBy").orEmpty(),
+        )
+    }
+
+    private fun DocumentSnapshot.toPet(): PetProfile? {
+        if (!exists()) return null
+        val type = runCatching { PetType.valueOf(getString("petType").orEmpty()) }.getOrDefault(PetType.DOG)
+        val name = getString("name").orEmpty()
+        if (name.isBlank()) return null
+        return PetProfile(
+            id = id,
+            customerId = getString("customerId").orEmpty(),
+            name = name,
+            petType = type,
+            breed = getString("breed").orEmpty(),
+            ageYears = (getLong("ageYears") ?: 0L).toInt(),
+            vaccinationNotes = getString("vaccinationNotes").orEmpty(),
+        )
+    }
+
+    private fun DocumentSnapshot.toAddress(): ServiceAddress? {
+        if (!exists()) return null
+        val line1 = getString("line1").orEmpty()
+        if (line1.isBlank()) return null
+        return ServiceAddress(
+            id = id,
+            customerId = getString("customerId").orEmpty(),
+            label = getString("label").orEmpty(),
+            line1 = line1,
+            line2 = getString("line2").orEmpty(),
+            city = getString("city").orEmpty(),
+            pincode = getString("pincode").orEmpty(),
+            notes = getString("notes").orEmpty(),
+        )
+    }
+
+    private fun DocumentSnapshot.toSlot(): AvailabilitySlot? {
+        if (!exists()) return null
+        val date = getString("date").orEmpty()
+        val start = getString("startTime").orEmpty()
+        if (date.isBlank() || start.isBlank()) return null
+        return AvailabilitySlot(
+            id = id,
+            date = date,
+            startTime = start,
+            endTime = getString("endTime").orEmpty(),
+            serviceId = getString("serviceId").orEmpty(),
+            active = getBoolean("active") == true,
+        )
+    }
+
+    private fun DocumentSnapshot.toServiceArea(): ServiceArea? {
+        if (!exists()) return null
+        val name = getString("name").orEmpty()
+        if (name.isBlank()) return null
+        return ServiceArea(
+            id = id,
+            name = name,
+            city = getString("city").orEmpty(),
+            pincodes = stringList("pincodes"),
+            active = getBoolean("active") == true,
+        )
+    }
+
+    private fun DocumentSnapshot.toOffer(): StudioOffer? {
+        if (!exists()) return null
+        val title = getString("title").orEmpty()
+        if (title.isBlank()) return null
+        return StudioOffer(id, title, getString("description").orEmpty(), getBoolean("active") == true)
+    }
+
+    private fun DocumentSnapshot.toReview(): PublishedReview? {
+        if (!exists()) return null
+        val comment = getString("comment").orEmpty()
+        if (comment.isBlank()) return null
+        return PublishedReview(
+            id = id,
+            customerName = getString("customerName").orEmpty().ifBlank { "Customer" },
+            comment = comment,
+            rating = (getLong("rating") ?: 0L).toInt(),
+            published = getBoolean("published") == true,
+        )
+    }
+
+    private fun DocumentSnapshot.toContact(): BusinessContact = BusinessContact(
+        studioName = getString("studioName").orEmpty(),
+        phone = getString("phone").orEmpty(),
+        email = getString("email").orEmpty(),
+        address = getString("address").orEmpty(),
+        supportNote = getString("supportNote").orEmpty(),
+    )
+
+    private fun DocumentSnapshot.toAuditLog(): AdminAuditLog? {
+        if (!exists()) return null
+        return AdminAuditLog(
+            id = id,
+            actorUid = getString("actorUid").orEmpty(),
+            action = getString("action").orEmpty(),
+            targetCollection = getString("targetCollection").orEmpty(),
+            targetId = getString("targetId").orEmpty(),
+            summary = getString("summary").orEmpty(),
+            timestampMillis = getTimestamp("createdAt")?.toDate()?.time ?: 0L,
+        )
+    }
+
+    private fun DocumentSnapshot.number(field: String): Long? = when (val value = get(field)) {
+        is Long -> value
+        is Int -> value.toLong()
+        is Double -> value.toLong()
+        else -> null
+    }
+
+    private fun DocumentSnapshot.stringList(field: String): List<String> {
+        val raw = get(field) as? List<*> ?: return emptyList()
+        return raw.mapNotNull { it as? String }
+    }
+}

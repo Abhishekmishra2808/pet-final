@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -28,6 +29,11 @@ import studio.manjupets.model.PetProfile
 import studio.manjupets.model.PetType
 import studio.manjupets.model.ServiceAddress
 import studio.manjupets.model.UserProfile
+import studio.manjupets.model.displayLabel
+import studio.manjupets.ui.LiveWalkSummaryCard
+import studio.manjupets.ui.StudioDarkHeroCard
+import studio.manjupets.ui.StudioStatusPill
+import studio.manjupets.ui.StudioSurfaceCard
 
 @Composable
 fun HomeScreen(
@@ -528,7 +534,7 @@ fun HistoryScreen(
             current.value.forEach { booking ->
                 StudioCard(Modifier.clickable { onOpenBooking(booking.id) }) {
                     Text(booking.serviceName.ifBlank { booking.id }, style = MaterialTheme.typography.titleMedium)
-                    Text("${booking.scheduledDate} ${booking.scheduledStart} · ${booking.status.name}")
+                    Text("${booking.scheduledDate} ${booking.scheduledStart} · ${booking.status.displayLabel()}")
                     Text("Booking ID ${booking.id}")
                     PriceText(booking.amountMinorUnits, booking.currencyCode)
                 }
@@ -547,10 +553,17 @@ fun HistoryScreen(
 fun BookingDetailScreen(
     customerId: String,
     bookingId: String,
+    onOpenLiveMap: () -> Unit = {},
     viewModel: HistoryViewModel = hiltViewModel(),
+    engagementViewModel: CustomerEngagementViewModel = hiltViewModel(),
+    liveWalkViewModel: CustomerLiveWalkViewModel = hiltViewModel(),
 ) {
     val detail by viewModel.detail.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val paymentNotice by engagementViewModel.notice.collectAsStateWithLifecycle()
+    val busy by engagementViewModel.busy.collectAsStateWithLifecycle()
+    val walkSession by remember(bookingId) { liveWalkViewModel.observeWalk(bookingId) }
+        .collectAsStateWithLifecycle(initialValue = null)
     LaunchedEffect(bookingId) { viewModel.loadDetail(customerId, bookingId) }
     when (val current = detail) {
         LoadState.Loading -> LoadingBlock()
@@ -561,20 +574,60 @@ fun BookingDetailScreen(
         is LoadState.Ready -> {
             val booking = current.value
             ScreenColumn {
-                Text("Booking", style = MaterialTheme.typography.headlineMedium)
-                Text("Booking ID ${booking.id}")
-                Text("Status ${booking.status.name}")
-                Text("${booking.petName} · ${booking.breed}")
-                Text(booking.serviceName)
-                if (booking.packageName.isNotBlank()) Text("Package ${booking.packageName}")
-                if (booking.addonNames.isNotEmpty()) Text("Add-ons ${booking.addonNames.joinToString()}")
-                Text("${booking.scheduledDate} ${booking.scheduledStart}")
-                Text(booking.addressSummary)
-                if (booking.specialInstructions.isNotBlank()) Text(booking.specialInstructions)
-                PriceText(booking.amountMinorUnits, booking.currencyCode)
+                StudioDarkHeroCard(
+                    badge = "BOOKING",
+                    title = booking.serviceName.ifBlank { "Booking" },
+                    subtitle = "${booking.scheduledDate} ${booking.scheduledStart} · ${booking.status.displayLabel()}",
+                ) {
+                    StudioStatusPill(booking.status.displayLabel(), highlighted = booking.status == BookingStatus.IN_PROGRESS)
+                }
+                StudioSurfaceCard {
+                    Text("Booking ID ${booking.id}")
+                    Text("${booking.petName} · ${booking.breed}")
+                    if (booking.packageName.isNotBlank()) Text("Package ${booking.packageName}")
+                    if (booking.addonNames.isNotEmpty()) Text("Add-ons ${booking.addonNames.joinToString()}")
+                    Text(booking.addressSummary)
+                    if (booking.specialInstructions.isNotBlank()) Text(booking.specialInstructions)
+                    PriceText(booking.amountMinorUnits, booking.currencyCode)
+                }
                 if (message != null) Text(message!!)
+                if (paymentNotice != null) Text(paymentNotice!!)
+                if (studio.manjupets.model.PaymentEligibility.canCustomerPay(booking.status)) {
+                    StudioSurfaceCard {
+                        Text("Online payment", style = MaterialTheme.typography.titleMedium)
+                        if (engagementViewModel.checkoutConfigured) {
+                            Button(
+                                onClick = { engagementViewModel.initiatePayment(booking.id) },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Pay Now (Razorpay)") }
+                        } else {
+                            Text("Online Razorpay checkout is not enabled on this free Spark build. The studio will confirm payment separately.")
+                            OutlinedButton(
+                                onClick = { engagementViewModel.initiatePayment(booking.id) },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Why payment is unavailable") }
+                        }
+                    }
+                }
                 if (booking.status == BookingStatus.REQUESTED) {
                     OutlinedButton(onClick = { viewModel.cancel(customerId, booking.id) }) { Text("Cancel request") }
+                }
+                if (booking.status == BookingStatus.IN_PROGRESS && walkSession == null) {
+                    StudioSurfaceCard {
+                        Text("Live walk", style = MaterialTheme.typography.titleMedium)
+                        Text("The walker has started. The live timer and OpenStreetMap route will appear here as soon as GPS sharing begins.")
+                        OutlinedButton(onClick = onOpenLiveMap, modifier = Modifier.fillMaxWidth()) {
+                            Text("Open Live Map")
+                        }
+                    }
+                }
+                walkSession?.let { session ->
+                    LiveWalkSummaryCard(
+                        session = session,
+                        onOpenFullMap = onOpenLiveMap,
+                    )
                 }
             }
         }
@@ -582,7 +635,13 @@ fun BookingDetailScreen(
 }
 
 @Composable
-fun AccountScreen(profile: UserProfile, onAddresses: () -> Unit, onSignOut: () -> Unit) {
+fun AccountScreen(
+    profile: UserProfile,
+    onAddresses: () -> Unit,
+    onRewards: () -> Unit,
+    onPaymentsAndReviews: () -> Unit,
+    onSignOut: () -> Unit,
+) {
     ScreenColumn {
         Text("Account", style = MaterialTheme.typography.headlineMedium)
         StudioCard {
@@ -591,6 +650,8 @@ fun AccountScreen(profile: UserProfile, onAddresses: () -> Unit, onSignOut: () -
             Text(profile.role.name)
         }
         OutlinedButton(onClick = onAddresses, modifier = Modifier.fillMaxWidth()) { Text("Manage addresses") }
+        OutlinedButton(onClick = onRewards, modifier = Modifier.fillMaxWidth()) { Text("Memberships, Loyalty & Referrals") }
+        OutlinedButton(onClick = onPaymentsAndReviews, modifier = Modifier.fillMaxWidth()) { Text("Payments, Reviews & Alerts") }
         OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) { Text("Sign out") }
     }
 }

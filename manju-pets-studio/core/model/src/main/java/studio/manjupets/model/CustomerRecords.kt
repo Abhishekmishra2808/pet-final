@@ -126,4 +126,8 @@ data class CustomerBooking(
     val status: BookingStatus,
     val amountMinorUnits: Long,
     val currencyCode: String,
+    val assignedStaffId: String = "",
+    val assignedStaffName: String = "",
+    val customerName: String = "",
+    val customerEmail: String = "",
 )

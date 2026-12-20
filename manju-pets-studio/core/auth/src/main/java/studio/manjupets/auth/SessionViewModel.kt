@@ -53,6 +53,22 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    fun signInWithGoogle(idToken: String) {
+        viewModelScope.launch {
+            _busy.value = true
+            _message.value = null
+            when (val result = authRepository.signInWithGoogle(idToken, expectedRole)) {
+                is AppResult.Failure -> _message.value = result.message
+                is AppResult.Success -> Unit
+            }
+            _busy.value = false
+        }
+    }
+
+    fun reportAuthError(error: String) {
+        _message.value = error
+    }
+
     fun signIn(email: String, password: String) {
         viewModelScope.launch {
             _busy.value = true

@@ -26,7 +26,9 @@ class HistoryViewModel @Inject constructor(
 
     fun refresh(customerId: String) {
         viewModelScope.launch {
-            _state.value = LoadState.Loading
+            if (_state.value !is LoadState.Ready) {
+                _state.value = LoadState.Loading
+            }
             when (val result = repository.loadBookings(customerId)) {
                 is AppResult.Failure -> _state.value = LoadState.Failed(result.message)
                 is AppResult.Success -> {
@@ -42,7 +44,10 @@ class HistoryViewModel @Inject constructor(
 
     fun loadDetail(customerId: String, bookingId: String) {
         viewModelScope.launch {
-            _detail.value = LoadState.Loading
+            val current = _detail.value
+            if (current !is LoadState.Ready || current.value.id != bookingId) {
+                _detail.value = LoadState.Loading
+            }
             _message.value = null
             when (val result = repository.loadBooking(customerId, bookingId)) {
                 is AppResult.Failure -> _detail.value = LoadState.Failed(result.message)

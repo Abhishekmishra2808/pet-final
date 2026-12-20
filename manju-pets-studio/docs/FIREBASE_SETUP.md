@@ -20,7 +20,7 @@ Those files are gitignored. The committed `google-services.json.example` files a
 
 The Google Services Gradle plugin is applied only when the real file is present, so a missing credential does not block the build. Without that file the apps show that Firebase is not configured. They do not simulate a successful login.
 
-Enable Email/Password in Firebase Authentication before signing in. Deploy `firebase/firestore.rules` before storing real data.
+Enable **Google** sign-in in Firebase Authentication before signing in. Add each app's SHA-1 and SHA-256 fingerprints in the Firebase console. Deploy `firebase/firestore.rules` before storing real data.
 
 ## Products used later, on the free plan
 

@@ -85,7 +85,12 @@ service cloud.firestore {
           && request.resource.data.active == true
           && request.resource.data.userId == uid
         );
-      allow update: if isAdmin();
+      allow update: if isAdmin()
+        || (
+          isStaff()
+          && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'availabilityNote', 'updatedAt'])
+        );
       allow delete: if false;
     }
 
@@ -144,7 +149,12 @@ service cloud.firestore {
         && request.resource.data.amountMinorUnits >= 0
         && request.resource.data.currencyCode is string
         && !('paymentStatus' in request.resource.data);
-      allow update: if isAdmin()
+      allow update: if (
+          isAdmin()
+          && request.resource.data.status != 'CONFIRMED'
+          && request.resource.data.status != 'REFUNDED'
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paymentStatus', 'razorpayOrderId', 'razorpayPaymentId'])
+        )
         || (
           isCustomer()
           && resource.data.customerId == request.auth.uid
@@ -154,6 +164,16 @@ service cloud.firestore {
           && request.resource.data.amountMinorUnits == resource.data.amountMinorUnits
           && request.resource.data.serviceId == resource.data.serviceId
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        )
+        || (
+          isStaff()
+          && exists(/databases/$(database)/documents/booking_assignments/$(bookingId))
+          && get(/databases/$(database)/documents/booking_assignments/$(bookingId)).data.staffId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && (
+            (resource.data.status == 'CONFIRMED' && request.resource.data.status == 'IN_PROGRESS')
+            || (resource.data.status == 'IN_PROGRESS' && request.resource.data.status == 'COMPLETED')
+          )
         );
       allow delete: if false;
     }
@@ -162,25 +182,62 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (isStaff() && resource.data.staffId == request.auth.uid)
         || (isCustomer() && resource.data.customerId == request.auth.uid);
-      allow write: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (
+          isStaff()
+          && resource.data.staffId == request.auth.uid
+          && request.resource.data.staffId == resource.data.staffId
+          && request.resource.data.customerId == resource.data.customerId
+          && request.resource.data.bookingId == resource.data.bookingId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'assignmentStatus',
+            'staffResponseNote',
+            'bookingStatus',
+            'beforePhotoNote',
+            'afterPhotoNote',
+            'beforePhotoUrl',
+            'afterPhotoUrl',
+            'updatedAt'
+          ])
+        );
     }
 
     match /booking_status_history/{historyId} {
       allow read: if isAdmin()
         || (isCustomer() && resource.data.customerId == request.auth.uid)
         || (isStaff() && resource.data.staffId == request.auth.uid);
-      allow create: if isCustomer()
-        && request.resource.data.customerId == request.auth.uid
-        && request.resource.data.changedBy == request.auth.uid
-        && request.resource.data.bookingId is string
-        && (
-          (
-            request.resource.data.previousStatus == ''
-            && request.resource.data.newStatus == 'REQUESTED'
+      allow create: if (
+          isAdmin()
+          && request.resource.data.changedBy == request.auth.uid
+          && request.resource.data.bookingId is string
+          && request.resource.data.newStatus != 'CONFIRMED'
+          && request.resource.data.newStatus != 'REFUNDED'
+        )
+        || (
+          isStaff()
+          && request.resource.data.staffId == request.auth.uid
+          && request.resource.data.changedBy == request.auth.uid
+          && request.resource.data.bookingId is string
+          && (
+            request.resource.data.newStatus in ['IN_PROGRESS', 'COMPLETED']
+            || request.resource.data.previousStatus == request.resource.data.newStatus
           )
-          || (
-            request.resource.data.previousStatus == 'REQUESTED'
-            && request.resource.data.newStatus == 'CANCELLED'
+        )
+        || (
+          isCustomer()
+          && request.resource.data.customerId == request.auth.uid
+          && request.resource.data.changedBy == request.auth.uid
+          && request.resource.data.bookingId is string
+          && (
+            (
+              request.resource.data.previousStatus == ''
+              && request.resource.data.newStatus == 'REQUESTED'
+            )
+            || (
+              request.resource.data.previousStatus == 'REQUESTED'
+              && request.resource.data.newStatus == 'CANCELLED'
+            )
           )
         );
       allow update, delete: if false;
@@ -227,6 +284,16 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    match /loyalty_transactions/{id} {
+      allow read: if isAdmin() || (isCustomer() && resource.data.customerId == request.auth.uid);
+      allow write: if isAdmin();
+    }
+
+    match /referrals/{id} {
+      allow read: if isAdmin() || (isCustomer() && resource.data.referrerCustomerId == request.auth.uid);
+      allow write: if isAdmin();
+    }
+
     match /coupons/{id} {
       allow read: if isAdmin();
       allow write: if isAdmin();
@@ -265,9 +332,54 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /walk_sessions/{bookingId} {
+      allow read: if isAdmin()
+        || (
+          isCustomer()
+          && (
+            (resource != null && resource.data.customerId == request.auth.uid)
+            || (
+              resource == null
+              && exists(/databases/$(database)/documents/bookings/$(bookingId))
+              && get(/databases/$(database)/documents/bookings/$(bookingId)).data.customerId == request.auth.uid
+            )
+          )
+        )
+        || (
+          isStaff()
+          && (
+            (resource != null && resource.data.staffId == request.auth.uid)
+            || (
+              resource == null
+              && exists(/databases/$(database)/documents/booking_assignments/$(bookingId))
+              && get(/databases/$(database)/documents/booking_assignments/$(bookingId)).data.staffId == request.auth.uid
+            )
+          )
+        );
+      allow create: if isStaff()
+        && request.resource.data.bookingId == bookingId
+        && request.resource.data.staffId == request.auth.uid
+        && request.resource.data.status == 'ACTIVE'
+        && exists(/databases/$(database)/documents/booking_assignments/$(bookingId))
+        && get(/databases/$(database)/documents/booking_assignments/$(bookingId)).data.staffId == request.auth.uid
+        && request.resource.data.customerId == get(/databases/$(database)/documents/booking_assignments/$(bookingId)).data.customerId;
+      allow update: if isStaff()
+        && resource.data.staffId == request.auth.uid
+        && resource.data.status == 'ACTIVE'
+        && request.resource.data.status in ['ACTIVE', 'COMPLETED']
+        && request.resource.data.bookingId == resource.data.bookingId
+        && request.resource.data.staffId == resource.data.staffId
+        && request.resource.data.customerId == resource.data.customerId;
+      allow delete: if false;
+    }
+
     match /admin_audit_logs/{id} {
       allow read: if isAdmin();
-      allow write: if false;
+      allow create: if isAdmin()
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.action is string
+        && request.resource.data.targetCollection is string;
+      allow update, delete: if false;
     }
 
     match /{document=**} {

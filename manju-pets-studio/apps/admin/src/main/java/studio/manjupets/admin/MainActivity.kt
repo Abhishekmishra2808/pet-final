@@ -4,9 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import dagger.hilt.android.AndroidEntryPoint
-import studio.manjupets.auth.ui.AdminInvitePanel
+import studio.manjupets.admin.ui.AdminAppRoot
 import studio.manjupets.auth.ui.AuthRoot
-import studio.manjupets.auth.ui.RoleHomeScreen
 import studio.manjupets.model.AppRole
 import studio.manjupets.ui.theme.ManjuPetsTheme
 
@@ -22,12 +21,9 @@ class MainActivity : ComponentActivity() {
                     allowCustomerSignUp = false,
                     allowStaffActivation = false,
                 ) { profile, viewModel ->
-                    RoleHomeScreen(
-                        title = "Admin",
+                    AdminAppRoot(
                         profile = profile,
-                        detail = "Admin access is checked against the Firestore role, not only this screen.",
                         onSignOut = viewModel::signOut,
-                        extra = { AdminInvitePanel(viewModel) },
                     )
                 }
             }

@@ -29,7 +29,14 @@ fun CustomerAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
             NavigationBar {
                 tabs.forEach { (tabRoute, label) ->
                     NavigationBarItem(
-                        selected = route == tabRoute || (tabRoute == "services" && route.startsWith("services")),
+                        selected = when (tabRoute) {
+                            "home" -> route == "home"
+                            "services" -> route.startsWith("services") || route.startsWith("book")
+                            "pets" -> route == "pets"
+                            "bookings" -> route == "bookings" || route.startsWith("booking/") || route.startsWith("live-walk/")
+                            "account" -> route in setOf("account", "addresses", "rewards", "payments")
+                            else -> route == tabRoute
+                        },
                         onClick = {
                             navController.navigate(tabRoute) {
                                 popUpTo(navController.graph.findStartDestination().id) { saveState = true }
@@ -73,7 +80,21 @@ fun CustomerAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
                 route = "booking/{id}",
                 arguments = listOf(navArgument("id") { type = NavType.StringType }),
             ) { entry ->
-                BookingDetailScreen(profile.uid, entry.arguments?.getString("id").orEmpty())
+                val bookingId = entry.arguments?.getString("id").orEmpty()
+                BookingDetailScreen(
+                    customerId = profile.uid,
+                    bookingId = bookingId,
+                    onOpenLiveMap = { navController.navigate("live-walk/$bookingId") },
+                )
+            }
+            composable(
+                route = "live-walk/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.StringType }),
+            ) { entry ->
+                CustomerLiveWalkScreen(
+                    bookingId = entry.arguments?.getString("id").orEmpty(),
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable("book") {
                 BookingFlow(profile.uid, "", navController)
@@ -85,10 +106,14 @@ fun CustomerAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
                 BookingFlow(profile.uid, entry.arguments?.getString("serviceId").orEmpty(), navController)
             }
             composable("addresses") { AddressesScreen(profile.uid) }
+            composable("rewards") { CustomerRewardsScreen(profile.uid) }
+            composable("payments") { CustomerPaymentsAndReviewsScreen(profile) }
             composable("account") {
                 AccountScreen(
                     profile = profile,
                     onAddresses = { navController.navigate("addresses") },
+                    onRewards = { navController.navigate("rewards") },
+                    onPaymentsAndReviews = { navController.navigate("payments") },
                     onSignOut = onSignOut,
                 )
             }

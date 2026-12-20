@@ -1,6 +1,6 @@
 # MANJU PETS STUDIO
 
-Phase 1 foundation for three Android apps that share one Firebase project:
+Single-business pet-care platform consisting of three separate Android applications sharing one Firebase project, common Kotlin domain models, Firestore Security Rules, and deploy-ready Razorpay Cloud Functions:
 
 | App | Application ID | Launcher name |
 | --- | --- | --- |
@@ -8,31 +8,34 @@ Phase 1 foundation for three Android apps that share one Firebase project:
 | Staff | `studio.manjupets.staff` | Manju Pets Staff |
 | Admin | `studio.manjupets.admin` | Manju Pets Admin |
 
-This folder sits beside the existing `petcare-platform` Flutter/Nest marketplace. That older code is unchanged.
+This folder sits beside the existing `petcare-platform` Flutter/Nest codebase. That older code is unchanged.
 
-## What Phase 1 includes
+## Phases Implemented
 
-- Kotlin, Jetpack Compose, Material 3, Hilt, Navigation Compose
-- Shared modules: `core:model`, `core:common`, `core:ui`, `core:firebase`
-- Brand colours: black `#171717`, cream `#F3EBDD`, gold `#C6A66B`
-- Firebase wiring for Auth, Firestore, and Cloud Messaging, without secrets
-- No service catalogue and no prices in the apps
+- **Phase 1 (`docs/PHASE1.md`)**: Multi-module Android architecture (`core:model`, `core:common`, `core:ui`, `core:firebase`, `core:auth`, `apps:customer`, `apps:staff`, `apps:admin`), Kotlin, Jetpack Compose, Material 3, Hilt, luxury brand palette (`#171717`, `#F3EBDD`, `#C6A66B`), zero hardcoded catalogue/prices.
+- **Phase 2 (`docs/PHASE2.md`)**: Google / Gmail sign-in, strict role gating (`CUSTOMER`, `STAFF`, `ADMIN`), admin-only staff invite activation, and Firestore Security Rules.
+- **Phase 3 (`docs/PHASE3.md`)**: Customer Home, dynamic Firestore service catalogue/packages/add-ons, pets, addresses, booking flow, and booking history.
+- **Phase 4 (`docs/PHASE4.md`)**: Admin Dashboard & Daily/Monthly reports, Booking lifecycle & manual staff assignment, rescheduling, dynamic Service/Package/Add-on/Slot catalogue CRUD, Staff & Customer management, Service Areas, Offers, Review moderation, Audit logs, and Firestore composite indexes (`firebase/firestore.indexes.json`).
+- **Phase 5 (`docs/PHASE5.md`)**: Staff Dashboard & schedule, strict assignment isolation, Accept/Reject jobs, `CONFIRMED → IN_PROGRESS → COMPLETED` job progress, before/after service notes + Cloudinary Free Tier photo uploads, completed history, availability profile, and assignment notifications.
+- **Live walk tracking**: After the before-service photo, Staff starts a live walk. A foreground GPS service writes `walk_sessions/{bookingId}`. Customer and Admin see elapsed time, distance, and an OpenStreetMap route.
+- **Phase 6 (`docs/PHASE6.md`)**: Deploy-ready Razorpay Cloud Functions (`functions/src/index.ts`, `functions/src/razorpayCrypto.ts` — order creation, HMAC-SHA256 verification, idempotent webhooks, refunds) + Customer/Admin payment history & safe Spark-free gateway boundaries (zero secrets in APKs).
+- **Phase 7 (`docs/PHASE7.md`)**: Admin-configurable Memberships (`MONTHLY`/`QUARTERLY`/`YEARLY`), Loyalty points ledger, Referrals, Coupons, Customer review submission & moderation, and in-app notifications.
+- **Phase 8 (`docs/PHASE8.md`)**: Cross-module unit test suite, Razorpay crypto unit tests, debug APK generation for all three apps, and release preparation checklist.
 
-## Phase 2
-
-Customer, staff, and admin email/password authentication, role checks, and Firestore rules are in `docs/PHASE2.md`.
-
-## Phase 3
-
-The customer app home, Firestore catalogue, pets, addresses, booking, and history are in `docs/PHASE3.md`. Prices are loaded from Firestore. Admin tools, staff jobs, payments, and notifications are still later phases.
-
-## Build
+## Build & Verify
 
 Requires JDK 17 and an Android SDK with platform 36.
 
 ```bat
 cd manju-pets-studio
-gradlew.bat :apps:customer:assembleDebug :apps:staff:assembleDebug :apps:admin:assembleDebug :core:model:testDebugUnitTest
+gradlew.bat :core:model:testDebugUnitTest :apps:admin:testDebugUnitTest :apps:staff:testDebugUnitTest :apps:customer:assembleDebug :apps:staff:assembleDebug :apps:admin:assembleDebug
+```
+
+Cloud Functions crypto tests:
+
+```bat
+cd manju-pets-studio\functions
+node --test test/razorpayCrypto.test.mjs
 ```
 
 Debug APKs:
@@ -43,4 +46,6 @@ Debug APKs:
 
 The apps build without `google-services.json`. Copy each `google-services.json.example` to `google-services.json` only after replacing the placeholders with values from the Firebase console. Real `google-services.json` files are gitignored.
 
-See `docs/` for architecture, Firebase setup, the planned Firestore schema, and free-tier limits.
+Release builds use R8. Copy `keystore.properties.example` to `keystore.properties` and point `storeFile` at your upload keystore before `assembleRelease`. Never commit the keystore or passwords.
+
+See `docs/` for architecture, Firebase setup, Firestore schema, and Spark free-tier boundaries.

@@ -2,6 +2,7 @@ package studio.manjupets.auth
 
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -31,6 +32,47 @@ class FirebaseAuthRepository @Inject constructor(
         val listener = FirebaseAuth.AuthStateListener { trySend(it.currentUser?.uid) }
         auth.addAuthStateListener(listener)
         awaitClose { auth.removeAuthStateListener(listener) }
+    }
+
+    override suspend fun signInWithGoogle(idToken: String, expectedRole: AppRole): AppResult<Unit> {
+        missingConfig()?.let { return it }
+        if (idToken.isBlank()) return AppResult.Failure("Google ID token was empty.")
+        return try {
+            val credential = GoogleAuthProvider.getCredential(idToken, null)
+            val result = FirebaseAuth.getInstance().signInWithCredential(credential).await()
+            val user = result.user ?: return AppResult.Failure("Google sign-in did not return a Firebase user.")
+            val uid = user.uid
+            val email = user.email?.trim()?.lowercase().orEmpty()
+            val displayName = user.displayName?.trim().orEmpty().ifBlank { email.substringBefore("@") }
+
+            if (expectedRole == AppRole.CUSTOMER && email.isNotEmpty()) {
+                val db = FirebaseFirestore.getInstance()
+                val userRef = db.collection("users").document(uid)
+                if (!userRef.get().await().exists()) {
+                    val now = Timestamp.now()
+                    userRef.set(
+                        mapOf(
+                            "email" to email,
+                            "displayName" to displayName,
+                            "role" to AppRole.CUSTOMER.name,
+                            "disabled" to false,
+                            "createdAt" to now,
+                        ),
+                    ).await()
+                    db.collection("customers").document(uid).set(
+                        mapOf(
+                            "userId" to uid,
+                            "displayName" to displayName,
+                            "email" to email,
+                            "createdAt" to now,
+                        ),
+                    ).await()
+                }
+            }
+            AppResult.Success(Unit)
+        } catch (error: Exception) {
+            AppResult.Failure(error.message ?: "Google sign-in failed.", error)
+        }
     }
 
     override suspend fun signIn(email: String, password: String): AppResult<Unit> {
@@ -87,7 +129,9 @@ class FirebaseAuthRepository @Inject constructor(
         missingConfig()?.let { return AppResult.Failure(it.message) }
         return try {
             val snap = FirebaseFirestore.getInstance().collection("users").document(uid).get().await()
-            if (!snap.exists()) return AppResult.Failure("No profile exists for this account.")
+            if (!snap.exists()) {
+                return AppResult.Failure("No profile exists for this account yet (UID: $uid). For Admin access, create users/$uid with role ADMIN in Firestore.")
+            }
             val role = runCatching { AppRole.valueOf(snap.getString("role").orEmpty()) }.getOrNull()
                 ?: return AppResult.Failure("This account has no valid role.")
             AppResult.Success(
@@ -162,6 +206,8 @@ class FirebaseAuthRepository @Inject constructor(
                 mapOf(
                     "userId" to uid,
                     "email" to email,
+                    "displayName" to email.substringBefore("@"),
+                    "staffRole" to (invite.getString("staffRole") ?: "GROOMER"),
                     "active" to true,
                     "createdAt" to Timestamp.now(),
                 ),
@@ -219,7 +265,7 @@ class FirebaseAuthRepository @Inject constructor(
     private fun missingConfig(): AppResult.Failure? {
         if (firebaseConfigured) return null
         return AppResult.Failure(
-            "Firebase is not configured. Add this app's google-services.json and enable Email/Password sign-in.",
+            "Firebase is not configured. Add this app's google-services.json and enable Google sign-in.",
         )
     }
 }

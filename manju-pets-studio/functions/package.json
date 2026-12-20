@@ -1,0 +1,21 @@
+{
+  "name": "manju-pets-studio-functions",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deploy-ready server-side Razorpay orders, verification, idempotent webhooks, refunds, and FCM dispatch for MANJU PETS STUDIO. Deploying Firebase Cloud Functions requires the Blaze billing plan.",
+  "engines": {
+    "node": "20"
+  },
+  "main": "lib/index.js",
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test test/razorpayCrypto.test.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}

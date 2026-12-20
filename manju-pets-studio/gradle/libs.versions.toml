@@ -12,6 +12,9 @@ hiltNavigation = "1.2.0"
 firebaseBom = "33.16.0"
 googleServices = "4.4.3"
 coroutines = "1.10.2"
+credentials = "1.5.0"
+googleid = "1.1.1"
+osmdroid = "6.1.20"
 junit = "4.13.2"
 
 [libraries]
@@ -35,6 +38,10 @@ firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "fir
 firebase-auth = { module = "com.google.firebase:firebase-auth" }
 firebase-firestore = { module = "com.google.firebase:firebase-firestore" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
+androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
+androidx-credentials-play-services = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
+googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
+osmdroid-android = { module = "org.osmdroid:osmdroid-android", version.ref = "osmdroid" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
