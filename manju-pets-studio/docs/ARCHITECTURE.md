@@ -12,6 +12,7 @@ core/model      shared domain types
 core/common     shared result types
 core/ui         Compose theme and the Phase 1 screen
 core/firebase   Hilt boundary for Firebase
+core/auth       Email/password auth, role gate, shared sign-in UI
 ```
 
 Each app is a separate install with its own application ID, launcher name, and icon. All three depend on the same core modules.
@@ -20,8 +21,8 @@ Each app is a separate install with its own application ID, launcher name, and i
 
 - UI: Jetpack Compose and Material 3. Activities are entry points only.
 - Dependency injection: Hilt. Each app has an `@HiltAndroidApp` Application.
-- Navigation: Navigation Compose. Phase 1 has one destination per app.
-- Data: Firebase is the planned backend. Repositories arrive with the features that need them.
+- Navigation: each app opens the shared auth gate, then that app's home screen only when the Firestore role matches.
+- Data: `core:auth` talks to Firebase Authentication and Firestore. Client role checks choose the screen. Firestore rules decide whether data can be read or written.
 
 ## Coexistence
 

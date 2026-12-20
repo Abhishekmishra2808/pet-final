@@ -18,9 +18,9 @@ This folder sits beside the existing `petcare-platform` Flutter/Nest marketplace
 - Firebase wiring for Auth, Firestore, and Cloud Messaging, without secrets
 - No service catalogue and no prices in the apps
 
-## What Phase 1 does not include
+## Phase 2
 
-Authentication flows, booking, staff jobs, admin screens, payments, memberships, and notifications. Those start in later phases.
+Customer, staff, and admin email/password authentication, role checks, and Firestore rules are in `docs/PHASE2.md`. Booking, catalogue, payments, and notifications are still later phases.
 
 ## Build
 

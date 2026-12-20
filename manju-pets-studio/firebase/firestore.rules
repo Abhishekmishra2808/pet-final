@@ -1,9 +1,226 @@
 rules_version = '2';
 
-// Phase 1 placeholder. These rules deny all client access until Phase 2
-// adds role-based rules. Do not deploy this file as a production policy.
+// Phase 2 authorization. Hiding a screen is not access control.
+// Deploy these rules before storing real customer data.
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function userDoc() {
+      return get(userPath()).data;
+    }
+
+    function hasProfile() {
+      return signedIn() && exists(userPath());
+    }
+
+    function isAdmin() {
+      return hasProfile()
+        && userDoc().role == 'ADMIN'
+        && userDoc().disabled != true;
+    }
+
+    function isStaff() {
+      return hasProfile()
+        && userDoc().role == 'STAFF'
+        && userDoc().disabled != true
+        && exists(/databases/$(database)/documents/staff/$(request.auth.uid))
+        && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.active == true;
+    }
+
+    function isCustomer() {
+      return hasProfile()
+        && userDoc().role == 'CUSTOMER'
+        && userDoc().disabled != true;
+    }
+
+    function invitePath(email) {
+      return /databases/$(database)/documents/staff_invites/$(email);
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.disabled == false
+        && request.resource.data.email is string
+        && request.auth.token.email.lower() == request.resource.data.email
+        && (
+          request.resource.data.role == 'CUSTOMER'
+          || (
+            request.resource.data.role == 'STAFF'
+            && exists(invitePath(request.resource.data.email))
+            && get(invitePath(request.resource.data.email)).data.claimed == false
+          )
+        );
+      allow update: if isAdmin()
+        || (
+          signedIn()
+          && request.auth.uid == uid
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.disabled == resource.data.disabled
+        );
+      allow delete: if false;
+    }
+
+    match /customers/{uid} {
+      allow read: if isAdmin() || (isCustomer() && request.auth.uid == uid);
+      allow create, update: if isCustomer() && request.auth.uid == uid;
+      allow delete: if false;
+    }
+
+    match /staff/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create: if isAdmin()
+        || (
+          signedIn()
+          && request.auth.uid == uid
+          && get(userPath()).data.role == 'STAFF'
+          && request.resource.data.active == true
+          && request.resource.data.userId == uid
+        );
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /staff_invites/{email} {
+      allow read: if isAdmin()
+        || (signedIn() && request.auth.token.email.lower() == email);
+      allow create: if isAdmin()
+        && request.resource.data.claimed == false
+        && request.resource.data.email == email
+        && request.resource.data.invitedBy == request.auth.uid;
+      allow update: if isAdmin()
+        || (
+          signedIn()
+          && request.auth.token.email.lower() == email
+          && resource.data.claimed == false
+          && request.resource.data.claimed == true
+          && request.resource.data.claimedBy == request.auth.uid
+          && request.resource.data.email == resource.data.email
+          && exists(userPath())
+          && get(userPath()).data.role == 'STAFF'
+          && get(userPath()).data.email == email
+          && exists(/databases/$(database)/documents/staff/$(request.auth.uid))
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /pets/{petId} {
+      allow read: if isAdmin()
+        || (isCustomer() && resource.data.customerId == request.auth.uid);
+      allow create: if isCustomer() && request.resource.data.customerId == request.auth.uid;
+      allow update, delete: if isCustomer() && resource.data.customerId == request.auth.uid;
+    }
+
+    match /addresses/{addressId} {
+      allow read, update, delete: if isAdmin()
+        || (isCustomer() && resource.data.customerId == request.auth.uid);
+      allow create: if isCustomer() && request.resource.data.customerId == request.auth.uid;
+    }
+
+    match /bookings/{bookingId} {
+      allow read: if isAdmin()
+        || (isCustomer() && resource.data.customerId == request.auth.uid)
+        || (
+          isStaff()
+          && exists(/databases/$(database)/documents/booking_assignments/$(bookingId))
+          && get(/databases/$(database)/documents/booking_assignments/$(bookingId)).data.staffId == request.auth.uid
+        );
+      allow create: if isCustomer()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'REQUESTED';
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /booking_assignments/{bookingId} {
+      allow read: if isAdmin()
+        || (isStaff() && resource.data.staffId == request.auth.uid)
+        || (isCustomer() && resource.data.customerId == request.auth.uid);
+      allow write: if isAdmin();
+    }
+
+    match /booking_status_history/{historyId} {
+      allow read: if isAdmin()
+        || (isCustomer() && resource.data.customerId == request.auth.uid)
+        || (isStaff() && resource.data.staffId == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow read: if isAdmin()
+        || (isCustomer() && resource.data.customerId == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /refunds/{refundId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /service_categories/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /services/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /service_packages/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /service_addons/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /membership_plans/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /memberships/{id} {
+      allow read: if isAdmin() || (isCustomer() && resource.data.customerId == request.auth.uid);
+      allow write: if isAdmin();
+    }
+
+    match /coupons/{id} {
+      allow read: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /reviews/{id} {
+      allow read: if isAdmin() || (isCustomer() && resource.data.customerId == request.auth.uid);
+      allow create: if isCustomer() && request.resource.data.customerId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /service_areas/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /notifications/{id} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /admin_audit_logs/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

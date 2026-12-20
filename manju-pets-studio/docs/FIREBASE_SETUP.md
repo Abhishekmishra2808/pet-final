@@ -1,6 +1,6 @@
 # Firebase setup
 
-Use one Firebase project on the **Spark (free)** plan. Do not upgrade to Blaze for Phase 1.
+Use one Firebase project on the **Spark (free)** plan. Do not upgrade to Blaze for Phase 2.
 
 ## Android apps to register
 
@@ -18,7 +18,9 @@ Download each `google-services.json` and place it in the matching app folder:
 
 Those files are gitignored. The committed `google-services.json.example` files are placeholders only. They are not valid credentials.
 
-The Google Services Gradle plugin is applied only when the real file is present, so a missing credential does not block the Phase 1 build.
+The Google Services Gradle plugin is applied only when the real file is present, so a missing credential does not block the build. Without that file the apps show that Firebase is not configured. They do not simulate a successful login.
+
+Enable Email/Password in Firebase Authentication before signing in. Deploy `firebase/firestore.rules` before storing real data.
 
 ## Products used later, on the free plan
 
@@ -36,4 +38,4 @@ Do not commit those values. Payment secrets belong only in a trusted server envi
 
 ## Security rules
 
-`firebase/firestore.rules` currently denies all client reads and writes. That is intentional for Phase 1. Role-based rules are a Phase 2 task and must be deployed before any real customer data is stored.
+`firebase/firestore.rules` now contains the Phase 2 role rules. Deploy them before storing real data. See `docs/PHASE2.md` for the first-admin bootstrap.
