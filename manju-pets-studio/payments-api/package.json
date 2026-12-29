@@ -4,7 +4,7 @@
   "private": true,
   "description": "Vercel payment backend for Manju Pets Studio Razorpay checkout, verification, webhooks, and refunds.",
   "engines": {
-    "node": "20.x"
+    "node": "24.x"
   },
   "scripts": {
     "dev": "node --env-file=.env server.mjs",
