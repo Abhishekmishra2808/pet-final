@@ -24,6 +24,6 @@ Each app is a separate install with its own application ID, launcher name, and i
 - Navigation: each app opens the shared auth gate, then that app's home screen only when the Firestore role matches. The customer app then uses Navigation Compose for home, catalogue, pets, bookings, and account.
 - Data: `core:auth` handles sign-in. The customer app reads catalogue, pets, addresses, slots, and bookings from Firestore. Client role checks choose the screen. Firestore rules decide whether data can be read or written.
 
-## Coexistence
+## Scope
 
-The repository already contains `petcare-platform` (Flutter apps, NestJS, PostgreSQL). Phase 1 does not modify or delete that code. The two systems are separate until a later decision replaces or retires the old marketplace.
+This repository contains the Manju Pets Studio Android apps and the Vercel payment API.

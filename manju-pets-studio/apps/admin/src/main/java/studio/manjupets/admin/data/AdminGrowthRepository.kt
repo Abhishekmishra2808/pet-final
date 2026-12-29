@@ -31,16 +31,6 @@ interface AdminRefundGateway {
 }
 
 @Singleton
-class SparkFreeRefundGateway @Inject constructor() : AdminRefundGateway {
-    override val refundServerConfigured: Boolean = false
-
-    override suspend fun initiateRefund(orderId: String, reason: String): AppResult<String> =
-        AppResult.Failure(
-            "Refunds are unavailable right now. Please try again later.",
-        )
-}
-
-@Singleton
 class VercelRefundGateway @Inject constructor() : AdminRefundGateway {
     override val refundServerConfigured: Boolean
         get() = studio.manjupets.admin.BuildConfig.PAYMENT_API_BASE_URL.isNotBlank()

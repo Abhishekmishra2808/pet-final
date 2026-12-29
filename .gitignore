@@ -1,12 +1,4 @@
-﻿# Flutter / Dart
-.dart_tool/
-.flutter-plugins
-.flutter-plugins-dependencies
-.packages
-build/
-*.lock
-
-# Android / Gradle
+﻿# Android / Gradle
 **/android/.gradle/
 **/android/local.properties
 **/android/**/build/
@@ -16,7 +8,6 @@ build/
 
 # Firebase credentials (keep private)
 google-services.json
-firebase_options.dart
 
 # Manju Pets Studio
 manju-pets-studio/.gradle/
@@ -29,7 +20,7 @@ manju-pets-studio/payments-api/.env
 manju-pets-studio/payments-api/.env.local
 manju-pets-studio/payments-api/.service-account.json
 
-# Node / NestJS
+# Node
 node_modules/
 dist/
 npm-debug.log*

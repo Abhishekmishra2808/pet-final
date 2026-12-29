@@ -1,14 +1,12 @@
 # MANJU PETS STUDIO
 
-Single-business pet-care platform consisting of three separate Android applications sharing one Firebase project, common Kotlin domain models, Firestore Security Rules, and deploy-ready Razorpay Cloud Functions:
+Single-business pet-care platform consisting of three separate Android applications sharing one Firebase project, common Kotlin domain models, Firestore Security Rules, and a Vercel Razorpay payment API:
 
 | App | Application ID | Launcher name |
 | --- | --- | --- |
 | Customer | `studio.manjupets.customer` | Manju Pets |
 | Staff | `studio.manjupets.staff` | Manju Pets Staff |
 | Admin | `studio.manjupets.admin` | Manju Pets Admin |
-
-This folder sits beside the existing `petcare-platform` Flutter/Nest codebase. That older code is unchanged.
 
 ## Phases Implemented
 
@@ -18,7 +16,7 @@ This folder sits beside the existing `petcare-platform` Flutter/Nest codebase. T
 - **Phase 4 (`docs/PHASE4.md`)**: Admin Dashboard & Daily/Monthly reports, Booking lifecycle & manual staff assignment, rescheduling, dynamic Service/Package/Add-on/Slot catalogue CRUD, Staff & Customer management, Service Areas, Offers, Review moderation, Audit logs, and Firestore composite indexes (`firebase/firestore.indexes.json`).
 - **Phase 5 (`docs/PHASE5.md`)**: Staff Dashboard & schedule, strict assignment isolation, Accept/Reject jobs, `CONFIRMED → IN_PROGRESS → COMPLETED` job progress, before/after service notes + Cloudinary Free Tier photo uploads, completed history, availability profile, and assignment notifications.
 - **Live walk tracking**: After the before-service photo, Staff starts a live walk. A foreground GPS service writes `walk_sessions/{bookingId}`. Customer and Admin see elapsed time, distance, and an OpenStreetMap route.
-- **Phase 6 (`docs/PHASE6.md`)**: Deploy-ready Razorpay Cloud Functions (`functions/src/index.ts`, `functions/src/razorpayCrypto.ts` — order creation, HMAC-SHA256 verification, idempotent webhooks, refunds) + Customer/Admin payment history & safe Spark-free gateway boundaries (zero secrets in APKs).
+- **Phase 6 (`docs/PHASE6.md`)**: Razorpay checkout through the Vercel payment API (`payments-api/`) for order creation, HMAC-SHA256 verification, webhooks, and refunds. Customer and Admin payment history stay in the apps. Razorpay secrets never ship in the APKs.
 - **Phase 7 (`docs/PHASE7.md`)**: Admin-configurable Memberships (`MONTHLY`/`QUARTERLY`/`YEARLY`), Loyalty points ledger, Referrals, Coupons, Customer review submission & moderation, and in-app notifications.
 - **Phase 8 (`docs/PHASE8.md`)**: Cross-module unit test suite, Razorpay crypto unit tests, debug APK generation for all three apps, and release preparation checklist.
 
@@ -31,11 +29,11 @@ cd manju-pets-studio
 gradlew.bat :core:model:testDebugUnitTest :apps:admin:testDebugUnitTest :apps:staff:testDebugUnitTest :apps:customer:assembleDebug :apps:staff:assembleDebug :apps:admin:assembleDebug
 ```
 
-Cloud Functions crypto tests:
+Payment API crypto tests:
 
 ```bat
-cd manju-pets-studio\functions
-node --test test/razorpayCrypto.test.mjs
+cd manju-pets-studio\payments-api
+node --test test/crypto.test.mjs
 ```
 
 Debug APKs:
