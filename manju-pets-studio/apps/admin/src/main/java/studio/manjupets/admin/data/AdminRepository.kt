@@ -74,6 +74,11 @@ interface AdminRepository {
         newStatus: BookingStatus,
         reason: String,
     ): AppResult<Unit>
+    suspend fun reviewBookingRequest(
+        bookingId: String,
+        accept: Boolean,
+        reason: String,
+    ): AppResult<Unit>
     suspend fun assignStaffToBooking(
         bookingId: String,
         staffId: String,

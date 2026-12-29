@@ -23,7 +23,11 @@ val localPropertiesFile = rootProject.file("local.properties")
 if (localPropertiesFile.exists()) {
     localPropertiesFile.inputStream().use { localProperties.load(it) }
 }
-val paymentApiBaseUrl = localProperties.getProperty("payment.apiBaseUrl").orEmpty().trim().trimEnd('/')
+val paymentApiBaseUrl = localProperties.getProperty("payment.apiBaseUrl")
+    ?.trim()
+    ?.trimEnd('/')
+    ?.takeIf { it.isNotBlank() }
+    ?: "https://payments-api-theta.vercel.app"
 
 android {
     namespace = "studio.manjupets.admin"

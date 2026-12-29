@@ -54,7 +54,7 @@ class HomeViewModel @Inject constructor(
             }
             if (customerId.isNotBlank()) {
                 _duePayments.value = when (val bookings = repository.loadBookings(customerId)) {
-                    is AppResult.Success -> bookings.value.filter { PaymentEligibility.canCustomerSettle(it) }
+                    is AppResult.Success -> bookings.value.filter { PaymentEligibility.canCustomerPayOnline(it) }
                     is AppResult.Failure -> emptyList()
                 }
             }

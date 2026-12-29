@@ -138,7 +138,7 @@ class WalkerOnboardingViewModel @Inject constructor(
                 is AppResult.Failure -> _message.value = result.message
                 is AppResult.Success -> {
                     val json = result.value
-                    _checkout.value = RazorpayCheckoutOrder(
+                    val order = RazorpayCheckoutOrder(
                         razorpayKeyId = json.optString("razorpayKeyId").ifBlank { json.optString("key_id") },
                         razorpayOrderId = json.optString("razorpayOrderId").ifBlank { json.optString("order_id") },
                         amountMinorUnits = json.optLong("amountMinorUnits", json.optLong("amount")),
@@ -147,6 +147,11 @@ class WalkerOnboardingViewModel @Inject constructor(
                         prefillEmail = user.email,
                         prefillPhone = application.mobileNumber,
                     )
+                    if (order.razorpayKeyId.isBlank() || order.razorpayOrderId.isBlank() || order.amountMinorUnits < 100) {
+                        _message.value = "Payment could not start. Please try again."
+                    } else {
+                        _checkout.value = order
+                    }
                 }
             }
             _busy.value = false

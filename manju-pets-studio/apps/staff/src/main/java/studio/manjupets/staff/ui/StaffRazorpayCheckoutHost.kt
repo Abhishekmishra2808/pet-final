@@ -4,6 +4,7 @@ import android.app.Activity
 import com.razorpay.Checkout
 import com.razorpay.PaymentData
 import org.json.JSONObject
+import studio.manjupets.model.RazorpayCheckoutErrors
 import studio.manjupets.model.RazorpayCheckoutOrder
 
 object StaffRazorpayCheckoutHost {
@@ -48,7 +49,7 @@ object StaffRazorpayCheckoutHost {
         onVerifiedNeeded?.invoke(orderId, resolvedPaymentId, signature)
     }
 
-    fun onError(message: String) {
-        onFailed?.invoke(message)
+    fun onError(code: Int, response: String?) {
+        onFailed?.invoke(RazorpayCheckoutErrors.userMessage(code, response))
     }
 }

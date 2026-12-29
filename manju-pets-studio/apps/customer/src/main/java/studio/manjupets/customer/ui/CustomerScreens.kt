@@ -297,7 +297,7 @@ fun HistoryScreen(
                             Text("Pet Hero  ·  ${booking.assignedStaffName}")
                         }
                         PriceText(booking.amountMinorUnits, booking.currencyCode)
-                        if (studio.manjupets.model.PaymentEligibility.canCustomerSettle(booking)) {
+                        if (studio.manjupets.model.PaymentEligibility.canCustomerPayOnline(booking)) {
                             Text("Payment due · tap to pay", color = Gold, style = MaterialTheme.typography.titleSmall)
                         } else {
                             Text("Payment: ${booking.paymentStatus}", color = InkSoft, style = MaterialTheme.typography.bodySmall)
@@ -334,10 +334,8 @@ fun BookingDetailScreen(
     LaunchedEffect(bookingId) { viewModel.loadDetail(customerId, bookingId) }
     LaunchedEffect(autoPay, detail, engagementViewModel.checkoutConfigured) {
         val booking = (detail as? LoadState.Ready)?.value ?: return@LaunchedEffect
-        val onlineMethod = booking.paymentMethod == CheckoutMethod.UPI.name ||
-            booking.paymentMethod == CheckoutMethod.CARD.name
-        if (autoPay && engagementViewModel.checkoutConfigured && onlineMethod &&
-            PaymentEligibility.canCustomerSettle(booking)
+        if (autoPay && engagementViewModel.checkoutConfigured &&
+            PaymentEligibility.canCustomerPayOnline(booking)
         ) {
             engagementViewModel.initiatePayment(booking.id)
         }
@@ -399,9 +397,7 @@ fun BookingDetailScreen(
                             Text("Payment opens after your booking is confirmed.")
                         PaymentEligibility.canCustomerSettle(booking) -> {
                             Text("Amount due: ${formatMinorUnits(booking.amountMinorUnits, booking.currencyCode)}")
-                            val onlineMethod = booking.paymentMethod == CheckoutMethod.UPI.name ||
-                                booking.paymentMethod == CheckoutMethod.CARD.name
-                            if (engagementViewModel.checkoutConfigured && onlineMethod) {
+                            if (engagementViewModel.checkoutConfigured && PaymentEligibility.canCustomerPayOnline(booking)) {
                                 Text("Pay securely with UPI or card.")
                                 Button(
                                     onClick = { engagementViewModel.initiatePayment(booking.id) },

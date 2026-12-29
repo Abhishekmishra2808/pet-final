@@ -86,8 +86,20 @@ class AdminBookingsViewModel @Inject constructor(
         }
     }
 
+    fun reviewRequest(bookingId: String, accept: Boolean, reason: String, paymentMethod: String) {
+        val online = paymentMethod == "UPI" || paymentMethod == "CARD"
+        val success = when {
+            !accept -> "Request rejected."
+            online -> "Request accepted. Payment is now available in the customer app."
+            else -> "Cash booking confirmed."
+        }
+        runAction(bookingId, success) {
+            repository.reviewBookingRequest(bookingId, accept, reason)
+        }
+    }
+
     fun assignStaff(bookingId: String, staffId: String, notes: String) {
-        runAction(bookingId, "Walker assigned and request confirmed.") {
+        runAction(bookingId, "Walker assigned.") {
             repository.assignStaffToBooking(bookingId, staffId, notes)
         }
     }

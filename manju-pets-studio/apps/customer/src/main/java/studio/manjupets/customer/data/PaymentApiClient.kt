@@ -15,7 +15,7 @@ import javax.inject.Singleton
 @Singleton
 class PaymentApiClient @Inject constructor() {
     suspend fun post(baseUrl: String, path: String, body: JSONObject): AppResult<JSONObject> = withContext(Dispatchers.IO) {
-        val token = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
+        val token = FirebaseAuth.getInstance().currentUser?.getIdToken(true)?.await()?.token
             ?: return@withContext AppResult.Failure("Sign in again before paying.")
         val connection = (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -33,10 +33,12 @@ class PaymentApiClient @Inject constructor() {
             if (connection.responseCode in 200..299) {
                 AppResult.Success(json)
             } else {
-                AppResult.Failure(json.optString("error").ifBlank { "Payment server error (${connection.responseCode})." })
+                AppResult.Failure(
+                    json.optString("error").ifBlank { "Payment could not be completed. Please try again." },
+                )
             }
         } catch (error: Exception) {
-            AppResult.Failure(error.message ?: "Could not reach the payment server.")
+            AppResult.Failure("Could not reach the payment server. Check your connection and try again.")
         } finally {
             connection.disconnect()
         }

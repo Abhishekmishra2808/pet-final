@@ -26,6 +26,9 @@ export async function loadPayableBooking(bookingId: string, customerId: string) 
   if (!ONLINE_METHODS.has(method)) {
     throw new HttpError(409, "This booking is set to cash. Pay cash to the studio.");
   }
+  if (String(booking.paymentStatus ?? "") === "UNPAID" && String(booking.status ?? "") === "REQUESTED") {
+    throw new HttpError(409, "Payment opens after the booking is accepted.");
+  }
   const amountMinorUnits = Number(booking.amountMinorUnits ?? 0);
   const currencyCode = String(booking.currencyCode ?? "INR");
   if (!Number.isFinite(amountMinorUnits) || amountMinorUnits <= 0) {

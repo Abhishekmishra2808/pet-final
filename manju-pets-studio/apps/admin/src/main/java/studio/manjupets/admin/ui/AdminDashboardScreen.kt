@@ -64,7 +64,7 @@ fun AdminDashboardScreen(
                     StudioSurfaceCard {
                         Text("New booking requests", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "${metrics.pendingBookings} request${if (metrics.pendingBookings == 1) "" else "s"} waiting. Pick a walker to confirm and send payment to the customer app.",
+                            "${metrics.pendingBookings} request${if (metrics.pendingBookings == 1) "" else "s"} waiting. Reject, or accept to confirm cash bookings and send payment for UPI or card.",
                             color = InkSoft,
                         )
                         Button(onClick = onOpenBookings, modifier = Modifier.fillMaxWidth()) { Text("Review new requests") }

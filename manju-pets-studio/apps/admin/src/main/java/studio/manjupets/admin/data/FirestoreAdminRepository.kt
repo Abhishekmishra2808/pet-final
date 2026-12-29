@@ -99,13 +99,6 @@ class FirestoreAdminRepository @Inject constructor(
         if (BookingLifecycle.isServerOnlyTarget(newStatus)) {
             error("${newStatus.name} can only be set by trusted server-side payment verification.")
         }
-        if (newStatus == BookingStatus.CONFIRMED) {
-            val existing = db().collection("bookings").document(bookingId).get().await().toBooking()
-                ?: error("Booking not found.")
-            if (existing.assignedStaffId.isBlank()) {
-                error("Assign a walker before confirming the request.")
-            }
-        }
         val trimmedReason = reason.trim()
         if (BookingLifecycle.requiresReason(newStatus) && trimmedReason.isEmpty()) {
             error("Provide a reason for changing status to ${newStatus.name}.")
@@ -152,6 +145,99 @@ class FirestoreAdminRepository @Inject constructor(
         )
     }
 
+    override suspend fun reviewBookingRequest(
+        bookingId: String,
+        accept: Boolean,
+        reason: String,
+    ): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        val bookingRef = db().collection("bookings").document(bookingId)
+        val booking = bookingRef.get().await().toBooking() ?: error("Booking not found.")
+        if (booking.status !in setOf(BookingStatus.REQUESTED, BookingStatus.UNDER_REVIEW, BookingStatus.APPROVED)) {
+            error("This booking has already been reviewed.")
+        }
+        val now = Timestamp.now()
+        if (!accept) {
+            val trimmedReason = reason.trim()
+            if (trimmedReason.isEmpty()) error("Provide a reason for rejecting this request.")
+            bookingRef.update(
+                mapOf(
+                    "status" to BookingStatus.REJECTED.name,
+                    "updatedAt" to now,
+                ),
+            ).await()
+            appendStatusHistory(
+                bookingId = bookingId,
+                customerId = booking.customerId,
+                staffId = booking.assignedStaffId,
+                previousStatus = booking.status.name,
+                newStatus = BookingStatus.REJECTED.name,
+                actorUid = adminUid,
+                reason = trimmedReason,
+            )
+            db().collection("notifications").add(
+                mapOf(
+                    "userId" to booking.customerId,
+                    "title" to "Booking rejected",
+                    "body" to "Your ${booking.serviceName} request was not accepted. $trimmedReason",
+                    "bookingId" to bookingId,
+                    "read" to false,
+                    "createdAt" to now,
+                ),
+            ).await()
+            writeAuditLog(adminUid, "BOOKING_REJECTED", "bookings", bookingId, "Rejected booking $bookingId. $trimmedReason")
+            return@guarded
+        }
+
+        val online = booking.paymentMethod == "UPI" || booking.paymentMethod == "CARD"
+        val paymentStatus = if (online && booking.amountMinorUnits > 0 && booking.paymentStatus != "PAID") {
+            "CHARGE_REQUESTED"
+        } else {
+            booking.paymentStatus.ifBlank { "UNPAID" }
+        }
+        bookingRef.update(
+            mapOf(
+                "status" to BookingStatus.CONFIRMED.name,
+                "paymentStatus" to paymentStatus,
+                "updatedAt" to now,
+            ),
+        ).await()
+        appendStatusHistory(
+            bookingId = bookingId,
+            customerId = booking.customerId,
+            staffId = booking.assignedStaffId,
+            previousStatus = booking.status.name,
+            newStatus = BookingStatus.CONFIRMED.name,
+            actorUid = adminUid,
+            reason = if (online) {
+                "Accepted the request and sent payment to the customer."
+            } else {
+                "Accepted the cash booking and confirmed it."
+            },
+        )
+        db().collection("notifications").add(
+            mapOf(
+                "userId" to booking.customerId,
+                "title" to if (online) "Payment ready" else "Booking confirmed",
+                "body" to if (online) {
+                    "Your ${booking.serviceName} booking is accepted. Pay ${booking.amountMinorUnits / 100} ${booking.currencyCode} from Home or Bookings."
+                } else {
+                    "Your ${booking.serviceName} booking is confirmed. Pay cash at the visit."
+                },
+                "bookingId" to bookingId,
+                "read" to false,
+                "createdAt" to now,
+            ),
+        ).await()
+        writeAuditLog(
+            adminUid,
+            "BOOKING_ACCEPTED",
+            "bookings",
+            bookingId,
+            if (online) "Accepted booking $bookingId and requested online payment." else "Accepted cash booking $bookingId.",
+        )
+    }
+
     override suspend fun assignStaffToBooking(
         bookingId: String,
         staffId: String,
@@ -194,7 +280,17 @@ class FirestoreAdminRepository @Inject constructor(
         val customerName = booking.customerName.ifBlank {
             customerSnap.getString("displayName").orEmpty().ifBlank { "Customer" }
         }
-        val targetStatus = BookingStatus.CONFIRMED
+        val targetStatus = if (booking.status in setOf(
+                BookingStatus.REQUESTED,
+                BookingStatus.UNDER_REVIEW,
+                BookingStatus.APPROVED,
+                BookingStatus.ASSIGNED,
+            )
+        ) {
+            BookingStatus.CONFIRMED
+        } else {
+            booking.status
+        }
         val now = Timestamp.now()
 
         db().collection("booking_assignments").document(bookingId).set(
@@ -228,11 +324,12 @@ class FirestoreAdminRepository @Inject constructor(
             "customerName" to customerName,
             "updatedAt" to now,
         )
-        if (booking.amountMinorUnits > 0 && booking.paymentStatus != "PAID") {
+        val online = booking.paymentMethod == "UPI" || booking.paymentMethod == "CARD"
+        if (online && booking.amountMinorUnits > 0 && booking.paymentStatus != "PAID") {
             paymentUpdate["paymentStatus"] = "CHARGE_REQUESTED"
         }
         bookingRef.update(paymentUpdate).await()
-        if (booking.amountMinorUnits > 0 && booking.paymentStatus != "PAID") {
+        if (online && booking.amountMinorUnits > 0 && booking.paymentStatus != "PAID" && booking.status != BookingStatus.CONFIRMED) {
             db().collection("notifications").add(
                 mapOf(
                     "userId" to booking.customerId,
@@ -269,6 +366,9 @@ class FirestoreAdminRepository @Inject constructor(
         val booking = bookingRef.get().await().toBooking() ?: error("Booking not found.")
         if (!studio.manjupets.model.PaymentEligibility.canAdminCharge(booking)) {
             error("Payment can be requested after the booking is confirmed and before it is marked paid.")
+        }
+        if (booking.paymentMethod == "CASH") {
+            error("Cash bookings are confirmed without an online payment request.")
         }
         bookingRef.update(
             mapOf(

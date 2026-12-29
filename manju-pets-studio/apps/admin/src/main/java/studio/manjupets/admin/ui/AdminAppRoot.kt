@@ -43,13 +43,7 @@ fun AdminAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
                 isSelected = { tab ->
                     route == tab.route || route.startsWith("${tab.route}/") || (tab.route == "dashboard" && route == "growth")
                 },
-                onSelect = { tabRoute ->
-                    navController.navigate(tabRoute) {
-                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                },
+                onSelect = { tabRoute -> navController.navigateAdminTab(tabRoute) },
             )
         },
     ) { padding ->
@@ -61,9 +55,9 @@ fun AdminAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
             composable("dashboard") {
                 AdminDashboardScreen(
                     profile = profile,
-                    onOpenBookings = { navController.navigate("bookings") },
-                    onOpenCatalogue = { navController.navigate("catalogue") },
-                    onOpenPeople = { navController.navigate("people") },
+                    onOpenBookings = { navController.navigateAdminTab("bookings") },
+                    onOpenCatalogue = { navController.navigateAdminTab("catalogue") },
+                    onOpenPeople = { navController.navigateAdminTab("people") },
                     onOpenGrowth = { navController.navigate("growth") },
                 )
             }
@@ -123,5 +117,29 @@ fun AdminAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
                 AdminStudioScreen(profile = profile, onSignOut = onSignOut)
             }
         }
+    }
+}
+
+private fun androidx.navigation.NavHostController.navigateAdminTab(route: String) {
+    if (route == "dashboard") {
+        // Home is the start destination. Restoring saved tab state can reopen Catalogue
+        // or another nested screen instead of the dashboard.
+        val popped = popBackStack("dashboard", inclusive = false)
+        if (!popped) {
+            navigate("dashboard") {
+                popUpTo(graph.findStartDestination().id) {
+                    inclusive = false
+                    saveState = false
+                }
+                launchSingleTop = true
+                restoreState = false
+            }
+        }
+        return
+    }
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
     }
 }

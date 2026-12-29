@@ -47,9 +47,12 @@ class VercelRefundGateway @Inject constructor() : AdminRefundGateway {
 
     override suspend fun initiateRefund(orderId: String, reason: String): AppResult<String> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val token = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
+            val token = FirebaseAuth.getInstance().currentUser?.getIdToken(true)?.await()?.token
                 ?: return@withContext AppResult.Failure("Studio sign-in is required.")
-            val baseUrl = studio.manjupets.admin.BuildConfig.PAYMENT_API_BASE_URL
+            val baseUrl = studio.manjupets.admin.BuildConfig.PAYMENT_API_BASE_URL.trim().trimEnd('/')
+            if (baseUrl.isBlank()) {
+                return@withContext AppResult.Failure("Refunds are unavailable right now. Please try again later.")
+            }
             val connection = (java.net.URL("$baseUrl/api/refund").openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 20000

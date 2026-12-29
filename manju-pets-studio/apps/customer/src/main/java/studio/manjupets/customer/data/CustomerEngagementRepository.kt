@@ -27,14 +27,6 @@ data class RewardsSnapshot(
     val referrals: List<ReferralRecord>,
 )
 
-/**
- * Trusted server contract for Razorpay Standard Checkout.
- *
- * Razorpay secret keys must NEVER live in the Android APK, and the app must NEVER
- * mark a booking PAID locally. On the Spark free plan, this defaults to
- * [SparkFreePaymentGateway] until Cloud Functions (Blaze) or an external server
- * running `functions/src/index.ts` is configured.
- */
 interface CustomerPaymentGateway {
     val checkoutConfigured: Boolean
     suspend fun requestOrder(bookingId: String): AppResult<RazorpayCheckoutOrder>
@@ -47,44 +39,38 @@ interface CustomerPaymentGateway {
 }
 
 @Singleton
-class SparkFreePaymentGateway @Inject constructor() : CustomerPaymentGateway {
-    override val checkoutConfigured: Boolean = false
-
-    override suspend fun requestOrder(bookingId: String): AppResult<RazorpayCheckoutOrder> =
-        AppResult.Failure(
-            "Online payment is unavailable right now. Please try again later.",
-        )
-
-    override suspend fun verifyPayment(
-        bookingId: String,
-        razorpayOrderId: String,
-        razorpayPaymentId: String,
-        razorpaySignature: String,
-    ): AppResult<Unit> = AppResult.Failure("Online payment is unavailable right now. Please try again later.")
-}
-
-@Singleton
 class VercelPaymentGateway @Inject constructor(
     private val api: PaymentApiClient,
 ) : CustomerPaymentGateway {
-    private val baseUrl: String = studio.manjupets.customer.BuildConfig.PAYMENT_API_BASE_URL
+    private val baseUrl: String = studio.manjupets.customer.BuildConfig.PAYMENT_API_BASE_URL.trim().trimEnd('/')
 
     override val checkoutConfigured: Boolean
         get() = baseUrl.isNotBlank()
 
     override suspend fun requestOrder(bookingId: String): AppResult<RazorpayCheckoutOrder> {
+        if (baseUrl.isBlank()) {
+            return AppResult.Failure("Online payment is unavailable right now. Please try again later.")
+        }
         return when (val result = api.post(baseUrl, "/api/create-order", JSONObject().put("bookingId", bookingId))) {
             is AppResult.Failure -> result
-            is AppResult.Success -> AppResult.Success(
-                RazorpayCheckoutOrder(
-                    razorpayKeyId = result.value.optString("razorpayKeyId"),
+            is AppResult.Success -> {
+                val order = RazorpayCheckoutOrder(
+                    razorpayKeyId = result.value.optString("razorpayKeyId").ifBlank { result.value.optString("key_id") },
                     razorpayOrderId = result.value.optString("razorpayOrderId").ifBlank { result.value.optString("order_id") },
                     amountMinorUnits = result.value.optLong("amountMinorUnits").takeIf { it > 0 } ?: result.value.optLong("amount"),
                     currencyCode = result.value.optString("currencyCode").ifBlank { result.value.optString("currency") }.ifBlank { "INR" },
                     bookingId = result.value.optString("bookingId").ifBlank { bookingId },
-                    prefillEmail = result.value.optString("prefillEmail"),
-                ),
-            )
+                    prefillEmail = result.value.optString("prefillEmail").ifBlank {
+                        FirebaseAuth.getInstance().currentUser?.email.orEmpty()
+                    },
+                    prefillPhone = FirebaseAuth.getInstance().currentUser?.phoneNumber.orEmpty(),
+                )
+                if (order.razorpayKeyId.isBlank() || order.razorpayOrderId.isBlank() || order.amountMinorUnits < 100) {
+                    AppResult.Failure("Payment could not start. Please try again.")
+                } else {
+                    AppResult.Success(order)
+                }
+            }
         }
     }
 
@@ -96,12 +82,21 @@ class VercelPaymentGateway @Inject constructor(
     ): AppResult<Unit> {
         val body = JSONObject()
             .put("bookingId", bookingId)
+            .put("razorpay_order_id", razorpayOrderId)
+            .put("razorpay_payment_id", razorpayPaymentId)
+            .put("razorpay_signature", razorpaySignature)
             .put("razorpayOrderId", razorpayOrderId)
             .put("razorpayPaymentId", razorpayPaymentId)
             .put("razorpaySignature", razorpaySignature)
         return when (val result = api.post(baseUrl, "/api/verify-payment", body)) {
             is AppResult.Failure -> result
-            is AppResult.Success -> AppResult.Success(Unit)
+            is AppResult.Success -> {
+                if (result.value.optBoolean("verified") || result.value.optBoolean("success")) {
+                    AppResult.Success(Unit)
+                } else {
+                    AppResult.Failure("Payment could not be verified. Please try again.")
+                }
+            }
         }
     }
 }

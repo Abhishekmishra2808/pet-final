@@ -46,6 +46,8 @@ class PaymentsAndRewardsTest {
         assertTrue(PaymentEligibility.canCustomerSettle(confirmedUnpaid))
         assertFalse(PaymentEligibility.canCustomerSettle(requestedUnpaid))
         assertTrue(PaymentEligibility.canCustomerSettle(completedUnpaid.copy(paymentStatus = BookingPaymentStatus.CHARGE_REQUESTED.name)))
+        assertTrue(PaymentEligibility.canCustomerPayOnline(confirmedUnpaid))
+        assertFalse(PaymentEligibility.canCustomerPayOnline(confirmedUnpaid.copy(paymentMethod = CheckoutMethod.CASH.name)))
         assertFalse(PaymentEligibility.canAdminCharge(completedUnpaid.copy(paymentStatus = BookingPaymentStatus.PAID.name)))
 
         val captured = PaymentRecord("p1", "b1", "c1", "order_1", "pay_1", 100000, "INR", "upi", PaymentStatus.CAPTURED, 0L)

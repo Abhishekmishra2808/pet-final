@@ -119,10 +119,49 @@ fun AdminBookingDetailScreen(
                     }
                 }
 
+                if (booking.status == BookingStatus.REQUESTED ||
+                    booking.status == BookingStatus.UNDER_REVIEW ||
+                    booking.status == BookingStatus.APPROVED
+                ) {
+                    val online = booking.paymentMethod == "UPI" || booking.paymentMethod == "CARD"
+                    StudioSurfaceCard {
+                        StudioSectionHeader("Review request")
+                        Text(
+                            if (online) {
+                                "Customer chose ${booking.paymentMethod}. Accept to send payment to the customer app, or reject the request."
+                            } else {
+                                "Customer chose cash. Accept to confirm the booking, or reject the request."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkSoft,
+                        )
+                        OutlinedTextField(
+                            value = statusReason,
+                            onValueChange = { statusReason = it },
+                            label = { Text("Reason (required to reject)") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(
+                            onClick = { viewModel.reviewRequest(booking.id, true, statusReason, booking.paymentMethod) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (online) "Accept and send payment" else "Accept and confirm")
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.reviewRequest(booking.id, false, statusReason, booking.paymentMethod) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Reject")
+                        }
+                    }
+                }
+
                 StudioSurfaceCard {
                     StudioSectionHeader("Lifecycle Transitions")
                     Text(
-                        "Current state: ${booking.status.displayLabel()}. Assign a walker to confirm the request.",
+                        "Current state: ${booking.status.displayLabel()}.",
                         style = MaterialTheme.typography.bodySmall,
                         color = InkSoft,
                     )
@@ -135,7 +174,10 @@ fun AdminBookingDetailScreen(
                             label = { Text("Reason / note (required for reject, cancel, refund)") },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        nextStatuses.forEach { target ->
+                        nextStatuses.filterNot {
+                            booking.status in setOf(BookingStatus.REQUESTED, BookingStatus.UNDER_REVIEW, BookingStatus.APPROVED) &&
+                                it in setOf(BookingStatus.REJECTED, BookingStatus.CONFIRMED, BookingStatus.APPROVED, BookingStatus.ASSIGNED)
+                        }.forEach { target ->
                             Button(
                                 onClick = { viewModel.transitionStatus(booking.id, target, statusReason) },
                                 enabled = !busy,
@@ -149,7 +191,7 @@ fun AdminBookingDetailScreen(
 
                 if (BookingLifecycle.canAssignStaff(booking.status)) {
                     StudioSurfaceCard {
-                        StudioSectionHeader("Assign walker and confirm")
+                        StudioSectionHeader("Assign walker")
                         detail.assignment?.let { existing ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Currently assigned: ${existing.staffName}", style = MaterialTheme.typography.bodyMedium)
@@ -177,7 +219,7 @@ fun AdminBookingDetailScreen(
                                 enabled = !busy && selectedStaffId.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Assign walker and confirm")
+                                Text("Assign walker")
                             }
                         }
                     }

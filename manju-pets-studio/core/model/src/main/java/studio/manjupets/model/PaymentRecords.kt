@@ -86,6 +86,10 @@ object PaymentEligibility {
                 BookingPaymentStatus.SUBMITTED.name,
             )
 
+    fun canCustomerPayOnline(booking: CustomerBooking): Boolean =
+        canCustomerSettle(booking) &&
+            booking.paymentMethod in setOf(CheckoutMethod.UPI.name, CheckoutMethod.CARD.name)
+
     fun canAdminInitiateRefund(payment: PaymentRecord): Boolean =
         payment.status == PaymentStatus.CAPTURED && payment.razorpayPaymentId.isNotBlank()
 }

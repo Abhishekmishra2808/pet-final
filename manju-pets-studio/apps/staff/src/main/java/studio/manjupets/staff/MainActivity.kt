@@ -55,6 +55,6 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
     }
 
     override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {
-        StaffRazorpayCheckoutHost.onError(response ?: "Payment cancelled.")
+        StaffRazorpayCheckoutHost.onError(code, response)
     }
 }
