@@ -102,6 +102,7 @@ data class BusinessContact(
     val email: String,
     val address: String,
     val supportNote: String,
+    val upiId: String = "",
 )
 
 data class CustomerBooking(
@@ -130,4 +131,7 @@ data class CustomerBooking(
     val assignedStaffName: String = "",
     val customerName: String = "",
     val customerEmail: String = "",
+    val paymentMethod: String = "",
+    val paymentStatus: String = "UNPAID",
+    val paymentReference: String = "",
 )

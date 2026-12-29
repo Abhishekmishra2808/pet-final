@@ -8,7 +8,6 @@ package studio.manjupets.model
  */
 object BookingLifecycle {
     private val serverOnlyTargets = setOf(
-        BookingStatus.CONFIRMED,
         BookingStatus.REFUNDED,
     )
 
@@ -30,20 +29,26 @@ object BookingLifecycle {
             BookingStatus.REQUESTED -> listOf(
                 BookingStatus.UNDER_REVIEW,
                 BookingStatus.APPROVED,
+                BookingStatus.ASSIGNED,
+                BookingStatus.CONFIRMED,
                 BookingStatus.REJECTED,
                 BookingStatus.CANCELLED,
             )
             BookingStatus.UNDER_REVIEW -> listOf(
                 BookingStatus.APPROVED,
+                BookingStatus.ASSIGNED,
+                BookingStatus.CONFIRMED,
                 BookingStatus.REJECTED,
                 BookingStatus.CANCELLED,
             )
             BookingStatus.APPROVED -> listOf(
                 BookingStatus.ASSIGNED,
+                BookingStatus.CONFIRMED,
                 BookingStatus.PAYMENT_PENDING,
                 BookingStatus.CANCELLED,
             )
             BookingStatus.ASSIGNED -> listOf(
+                BookingStatus.CONFIRMED,
                 BookingStatus.PAYMENT_PENDING,
                 BookingStatus.IN_PROGRESS,
                 BookingStatus.CANCELLED,
@@ -81,6 +86,8 @@ object BookingLifecycle {
     )
 
     fun canAssignStaff(status: BookingStatus): Boolean = status in setOf(
+        BookingStatus.REQUESTED,
+        BookingStatus.UNDER_REVIEW,
         BookingStatus.APPROVED,
         BookingStatus.ASSIGNED,
         BookingStatus.CONFIRMED,

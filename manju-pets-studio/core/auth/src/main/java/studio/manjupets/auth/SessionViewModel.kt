@@ -3,6 +3,7 @@ package studio.manjupets.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,7 @@ class SessionViewModel @Inject constructor(
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
     private var expectedRole: AppRole = AppRole.CUSTOMER
+    private var started = false
 
     fun start(role: AppRole) {
         expectedRole = role
@@ -42,11 +44,17 @@ class SessionViewModel @Inject constructor(
             _state.value = SessionState.FirebaseMissing
             return
         }
+        if (started) return
+        started = true
         viewModelScope.launch {
             authRepository.authUid().collect { uid ->
                 if (uid == null) {
-                    _state.value = SessionState.SignedOut
+                    if (_state.value !is SessionState.Denied) {
+                        _state.value = SessionState.SignedOut
+                    }
                 } else {
+                    val current = _state.value
+                    if (current is SessionState.SignedIn && current.profile.uid == uid) return@collect
                     resolve(uid)
                 }
             }
@@ -67,6 +75,11 @@ class SessionViewModel @Inject constructor(
 
     fun reportAuthError(error: String) {
         _message.value = error
+        _busy.value = false
+    }
+
+    fun setBusy(busy: Boolean) {
+        _busy.value = busy
     }
 
     fun signIn(email: String, password: String) {
@@ -117,35 +130,75 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    fun reload() {
+        val current = _state.value
+        if (current is SessionState.SignedIn) {
+            viewModelScope.launch { resolve(current.profile.uid) }
+        }
+    }
+
     fun signOut() {
-        viewModelScope.launch { authRepository.signOut() }
+        viewModelScope.launch {
+            authRepository.signOut()
+            _state.value = SessionState.SignedOut
+            _message.value = null
+        }
     }
 
     private suspend fun resolve(uid: String) {
         _state.value = SessionState.Loading
         if (expectedRole == AppRole.STAFF) {
-            when (val claim = authRepository.claimStaffInviteIfNeeded(uid)) {
+            val existing = authRepository.loadProfile(uid)
+            val alreadyStaff = existing is AppResult.Success && existing.value.role == AppRole.STAFF
+            if (!alreadyStaff) {
+                authRepository.claimStaffInviteIfNeeded(uid)
+                when (val applicant = authRepository.ensureWalkerApplicantProfile(uid)) {
+                    is AppResult.Failure -> {
+                        authRepository.signOut()
+                        _state.value = SessionState.Denied(applicant.message)
+                        return
+                    }
+                    is AppResult.Success -> Unit
+                }
+            }
+        }
+        if (expectedRole == AppRole.CUSTOMER) {
+            when (val created = authRepository.ensureCustomerProfile(uid)) {
                 is AppResult.Failure -> {
                     authRepository.signOut()
-                    _state.value = SessionState.Denied(claim.message)
+                    _state.value = SessionState.Denied(created.message)
                     return
                 }
                 is AppResult.Success -> Unit
             }
         }
-        when (val profile = authRepository.loadProfile(uid)) {
-            is AppResult.Failure -> {
-                authRepository.signOut()
-                _state.value = SessionState.Denied(profile.message)
-            }
-            is AppResult.Success -> {
-                if (AccessPolicy.allows(profile.value, expectedRole)) {
-                    _state.value = SessionState.SignedIn(profile.value)
-                } else {
-                    authRepository.signOut()
-                    _state.value = SessionState.Denied(authRepository.expectedRoleMessage(expectedRole))
+        var lastFailure = "Could not load profile."
+        repeat(4) { attempt ->
+            when (val profile = authRepository.loadProfile(uid)) {
+                is AppResult.Success -> {
+                    val staffApplicant = expectedRole == AppRole.STAFF &&
+                        profile.value.role != AppRole.ADMIN &&
+                        !profile.value.disabled
+                    if (AccessPolicy.allows(profile.value, expectedRole) || staffApplicant) {
+                        _state.value = SessionState.SignedIn(profile.value)
+                    } else {
+                        authRepository.signOut()
+                        _state.value = SessionState.Denied(roleMismatchMessage(profile.value.role))
+                    }
+                    return
+                }
+                is AppResult.Failure -> {
+                    lastFailure = profile.message
+                    if (attempt < 3) delay(350)
                 }
             }
         }
+        authRepository.signOut()
+        _state.value = SessionState.Denied(lastFailure)
+    }
+
+    private fun roleMismatchMessage(actual: AppRole): String = when (expectedRole) {
+        AppRole.CUSTOMER -> "This Gmail is a ${actual.name.lowercase()} account. Open the matching Manju Pets app to continue."
+        else -> authRepository.expectedRoleMessage(expectedRole)
     }
 }

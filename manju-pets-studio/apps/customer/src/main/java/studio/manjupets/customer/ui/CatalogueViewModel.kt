@@ -30,7 +30,7 @@ class CatalogueViewModel @Inject constructor(
             _state.value = LoadState.Loading
             if (!repository.firebaseConfigured) {
                 _state.value = LoadState.Failed(
-                    "Firebase is not configured. The catalogue is not filled with sample services or prices.",
+                    "Unable to load services right now. Please try again.",
                 )
                 return@launch
             }
@@ -38,7 +38,7 @@ class CatalogueViewModel @Inject constructor(
                 is AppResult.Failure -> _state.value = LoadState.Failed(result.message)
                 is AppResult.Success -> {
                     _state.value = if (result.value.services.isEmpty()) {
-                        LoadState.Empty("No active services are published in Firestore.")
+                        LoadState.Empty("No services are available right now.")
                     } else {
                         LoadState.Ready(result.value)
                     }

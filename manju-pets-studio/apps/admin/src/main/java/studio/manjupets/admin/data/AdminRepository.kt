@@ -22,6 +22,7 @@ import studio.manjupets.model.StaffInviteRecord
 import studio.manjupets.model.StaffJobRole
 import studio.manjupets.model.StaffProfile
 import studio.manjupets.model.StudioOffer
+import studio.manjupets.model.WalkerApplication
 
 data class AdminCatalogueSnapshot(
     val categories: List<ServiceCategory>,
@@ -42,6 +43,7 @@ data class PeopleSnapshot(
     val customers: List<CustomerSummary>,
     val staff: List<StaffProfile>,
     val invites: List<StaffInviteRecord>,
+    val walkerApplications: List<WalkerApplication> = emptyList(),
 )
 
 data class CustomerDetailSnapshot(
@@ -77,6 +79,8 @@ interface AdminRepository {
         staffId: String,
         notes: String,
     ): AppResult<Unit>
+    suspend fun requestCharge(bookingId: String): AppResult<Unit>
+    suspend fun markPaymentReceived(bookingId: String, reference: String): AppResult<Unit>
     suspend fun rescheduleBooking(
         bookingId: String,
         slotId: String,
@@ -95,6 +99,8 @@ interface AdminRepository {
     suspend fun inviteStaff(email: String, staffRole: StaffJobRole): AppResult<Unit>
     suspend fun saveStaffProfile(staff: StaffProfile): AppResult<Unit>
     suspend fun setStaffEnabled(staffUid: String, enabled: Boolean): AppResult<Unit>
+    suspend fun reviewWalkerApplication(uid: String, approve: Boolean, note: String): AppResult<Unit>
+    suspend fun markWalkerDepositReceived(uid: String, reference: String): AppResult<Unit>
     suspend fun loadStaffAssignments(staffUid: String): AppResult<List<BookingAssignment>>
 
     suspend fun loadStudioOps(): AppResult<AdminStudioSnapshot>

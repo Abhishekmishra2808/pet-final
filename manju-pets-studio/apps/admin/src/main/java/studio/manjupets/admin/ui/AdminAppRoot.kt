@@ -2,10 +2,13 @@ package studio.manjupets.admin.ui
 
 import android.net.Uri
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.EventNote
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -17,6 +20,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import studio.manjupets.model.UserProfile
+import studio.manjupets.ui.StudioBottomBar
+import studio.manjupets.ui.StudioTab
 
 @Composable
 fun AdminAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
@@ -24,31 +29,28 @@ fun AdminAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route.orEmpty()
     val tabs = listOf(
-        "dashboard" to "Dashboard",
-        "bookings" to "Bookings",
-        "catalogue" to "Catalogue",
-        "people" to "People",
-        "studio" to "Studio",
+        StudioTab("dashboard", "Home", Icons.Outlined.Dashboard),
+        StudioTab("bookings", "Bookings", Icons.Outlined.EventNote),
+        StudioTab("catalogue", "Catalogue", Icons.Outlined.Inventory2),
+        StudioTab("people", "People", Icons.Outlined.Groups),
+        StudioTab("studio", "Studio", Icons.Outlined.Storefront),
     )
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                tabs.forEach { (tabRoute, label) ->
-                    NavigationBarItem(
-                        selected = route == tabRoute || route.startsWith("$tabRoute/"),
-                        onClick = {
-                            navController.navigate(tabRoute) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Text(label.take(1)) },
-                        label = { Text(label) },
-                    )
-                }
-            }
+            StudioBottomBar(
+                tabs = tabs,
+                isSelected = { tab ->
+                    route == tab.route || route.startsWith("${tab.route}/") || (tab.route == "dashboard" && route == "growth")
+                },
+                onSelect = { tabRoute ->
+                    navController.navigate(tabRoute) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+            )
         },
     ) { padding ->
         NavHost(

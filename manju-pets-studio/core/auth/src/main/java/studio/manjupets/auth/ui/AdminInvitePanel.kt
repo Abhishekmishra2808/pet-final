@@ -21,7 +21,7 @@ fun AdminInvitePanel(viewModel: SessionViewModel) {
     var email by remember { mutableStateOf("") }
     val message by viewModel.message.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
-    Text("Invite a staff member by email. This writes a Firestore invite. It does not create the staff password.")
+    Text("Invite a staff member by email.")
     Spacer(Modifier.height(8.dp))
     OutlinedTextField(email, { email = it }, label = { Text("Staff email") }, modifier = Modifier.fillMaxWidth())
     Spacer(Modifier.height(8.dp))

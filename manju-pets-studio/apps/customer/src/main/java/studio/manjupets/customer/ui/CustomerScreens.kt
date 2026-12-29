@@ -1,19 +1,47 @@
 package studio.manjupets.customer.ui
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pets
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.LocalOffer
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Pets
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import studio.manjupets.ui.theme.Cream
+import studio.manjupets.ui.theme.Gold
+import studio.manjupets.ui.theme.Ink
+import studio.manjupets.ui.theme.InkSoft
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,195 +49,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import studio.manjupets.model.BookingPaymentStatus
 import studio.manjupets.model.BookingStatus
+import studio.manjupets.model.CheckoutMethod
+import studio.manjupets.model.PaymentEligibility
 import studio.manjupets.model.PetProfile
+import studio.manjupets.model.displayLabel
 import studio.manjupets.model.PetType
 import studio.manjupets.model.ServiceAddress
 import studio.manjupets.model.UserProfile
-import studio.manjupets.model.displayLabel
 import studio.manjupets.ui.LiveWalkSummaryCard
 import studio.manjupets.ui.StudioDarkHeroCard
 import studio.manjupets.ui.StudioStatusPill
 import studio.manjupets.ui.StudioSurfaceCard
-
-@Composable
-fun HomeScreen(
-    profile: UserProfile,
-    onSearch: (String) -> Unit,
-    onBook: () -> Unit,
-    onOpenService: (String) -> Unit,
-    viewModel: HomeViewModel = hiltViewModel(),
-) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    var query by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { viewModel.refresh() }
-    when (val current = state) {
-        LoadState.Loading -> LoadingBlock()
-        is LoadState.Failed -> StateMessage("Home could not load", current.message, viewModel::refresh)
-        is LoadState.Empty -> ScreenColumn {
-            BrandHeader(profile.displayName)
-            SearchAndBook(query, { query = it }, { onSearch(query) }, onBook)
-            StateMessage("Nothing published yet", current.message, viewModel::refresh)
-        }
-        is LoadState.Ready -> ScreenColumn {
-            BrandHeader(profile.displayName)
-            SearchAndBook(query, { query = it }, { onSearch(query) }, onBook)
-            SectionTitle("Featured services")
-            if (current.value.featuredServices.isEmpty()) {
-                Text("No featured services are published.")
-            } else {
-                current.value.featuredServices.forEach { service ->
-                    StudioCard(Modifier.clickable { onOpenService(service.id) }) {
-                        Text(service.name, style = MaterialTheme.typography.titleMedium)
-                        Text(service.description)
-                        PriceText(service.priceMinorUnits, service.currencyCode)
-                    }
-                }
-            }
-            SectionTitle("Special offers")
-            if (current.value.offers.isEmpty()) {
-                Text("No offers are published.")
-            } else {
-                current.value.offers.forEach { offer ->
-                    StudioCard {
-                        Text(offer.title, style = MaterialTheme.typography.titleMedium)
-                        Text(offer.description)
-                    }
-                }
-            }
-            SectionTitle("Popular packages")
-            if (current.value.popularPackages.isEmpty()) {
-                Text("No popular packages are published.")
-            } else {
-                current.value.popularPackages.forEach { pack ->
-                    StudioCard {
-                        Text(pack.name, style = MaterialTheme.typography.titleMedium)
-                        Text(pack.description)
-                        PriceText(pack.priceMinorUnits, pack.currencyCode)
-                    }
-                }
-            }
-            SectionTitle("Customer testimonials")
-            if (current.value.testimonials.isEmpty()) {
-                Text("No published reviews are available.")
-            } else {
-                current.value.testimonials.forEach { review ->
-                    StudioCard {
-                        Text("${review.customerName} · ${review.rating}/5")
-                        Text(review.comment)
-                    }
-                }
-            }
-            SectionTitle("Contact and support")
-            val contact = current.value.contact
-            if (contact == null) {
-                Text("Studio contact details are not published.")
-            } else {
-                StudioCard {
-                    Text(contact.studioName.ifBlank { "Manju Pets Studio" }, style = MaterialTheme.typography.titleMedium)
-                    if (contact.phone.isNotBlank()) Text(contact.phone)
-                    if (contact.email.isNotBlank()) Text(contact.email)
-                    if (contact.address.isNotBlank()) Text(contact.address)
-                    if (contact.supportNote.isNotBlank()) Text(contact.supportNote)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BrandHeader(displayName: String) {
-    Text("MANJU PETS STUDIO", style = MaterialTheme.typography.labelLarge)
-    Text("Hello, $displayName", style = MaterialTheme.typography.headlineMedium)
-    Text("Grooming, walking, and boarding from the studio catalogue.")
-}
-
-@Composable
-private fun SearchAndBook(
-    query: String,
-    onQuery: (String) -> Unit,
-    onSearch: () -> Unit,
-    onBook: () -> Unit,
-) {
-    OutlinedTextField(query, onQuery, label = { Text("Search services") }, modifier = Modifier.fillMaxWidth())
-    ActionRow("Search", onSearch, "Book appointment", onBook)
-}
-
-@Composable
-fun CatalogueScreen(
-    initialQuery: String,
-    onBookService: (String) -> Unit,
-    viewModel: CatalogueViewModel = hiltViewModel(),
-) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val query by viewModel.query.collectAsStateWithLifecycle()
-    LaunchedEffect(initialQuery) {
-        viewModel.setQuery(initialQuery)
-        viewModel.refresh()
-    }
-    when (val current = state) {
-        LoadState.Loading -> LoadingBlock()
-        is LoadState.Failed -> StateMessage("Catalogue could not load", current.message, viewModel::refresh)
-        is LoadState.Empty -> StateMessage("Catalogue is empty", current.message, viewModel::refresh)
-        is LoadState.Ready -> {
-            val needle = query.trim().lowercase()
-            val services = current.value.services.filter {
-                needle.isEmpty() || it.name.lowercase().contains(needle) || it.description.lowercase().contains(needle)
-            }
-            ScreenColumn {
-                Text("Services", style = MaterialTheme.typography.headlineMedium)
-                OutlinedTextField(query, viewModel::setQuery, label = { Text("Search") }, modifier = Modifier.fillMaxWidth())
-                if (services.isEmpty()) {
-                    Text("No published services match this search.")
-                }
-                current.value.categories.forEach { category ->
-                    val inCategory = services.filter { it.categoryId == category.id }
-                    if (inCategory.isNotEmpty()) {
-                        SectionTitle(category.name)
-                        inCategory.forEach { service ->
-                            StudioCard {
-                                Text(service.name, style = MaterialTheme.typography.titleMedium)
-                                Text(service.description)
-                                Text("${service.durationMinutes} min")
-                                PriceText(service.priceMinorUnits, service.currencyCode)
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedButton(onClick = { onBookService(service.id) }) { Text("Book this service") }
-                            }
-                        }
-                    }
-                }
-                val uncategorised = services.filter { service -> current.value.categories.none { it.id == service.categoryId } }
-                uncategorised.forEach { service ->
-                    StudioCard {
-                        Text(service.name, style = MaterialTheme.typography.titleMedium)
-                        PriceText(service.priceMinorUnits, service.currencyCode)
-                        OutlinedButton(onClick = { onBookService(service.id) }) { Text("Book this service") }
-                    }
-                }
-                SectionTitle("Packages")
-                if (current.value.packages.isEmpty()) Text("No packages are published.")
-                current.value.packages.forEach { pack ->
-                    StudioCard {
-                        Text(pack.name, style = MaterialTheme.typography.titleMedium)
-                        Text(pack.description)
-                        PriceText(pack.priceMinorUnits, pack.currencyCode)
-                    }
-                }
-                SectionTitle("Add-ons")
-                if (current.value.addons.isEmpty()) Text("No add-ons are published.")
-                current.value.addons.forEach { addon ->
-                    StudioCard {
-                        Text(addon.name)
-                        PriceText(addon.priceMinorUnits, addon.currencyCode)
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun PetsScreen(customerId: String, viewModel: PetsViewModel = hiltViewModel()) {
@@ -236,15 +92,48 @@ fun PetsScreen(customerId: String, viewModel: PetsViewModel = hiltViewModel()) {
         LoadState.Loading -> LoadingBlock()
         is LoadState.Failed -> StateMessage("Pets could not load", current.message) { viewModel.refresh(customerId) }
         is LoadState.Empty, is LoadState.Ready -> ScreenColumn {
-            Text("Pets", style = MaterialTheme.typography.headlineMedium)
-            Text("Pet photos are not uploaded. Cloud Storage is not enabled on the free plan.")
+            Text("Your Pets", style = MaterialTheme.typography.headlineMedium)
+            Text("Save breed, age, and vaccination notes for faster booking.", color = InkSoft)
             if (message != null) Text(message!!)
-            OutlinedButton(onClick = { creating = true }) { Text("Add a pet") }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(Gold)
+                            .clickable { creating = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = "Add Pet", tint = Color.White)
+                    }
+                    Text("Add Pet", color = Gold, style = MaterialTheme.typography.labelMedium)
+                }
+                if (current is LoadState.Ready) {
+                    current.value.forEach { pet ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { editing = pet }) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(Cream),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(pet.name.take(1).uppercase(), style = MaterialTheme.typography.titleLarge, color = Ink)
+                            }
+                            Text(pet.name, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
             if (current is LoadState.Empty) Text(current.message)
             if (current is LoadState.Ready) {
                 current.value.forEach { pet ->
                     StudioCard {
-                        Text(pet.name, style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Pets, contentDescription = null, tint = Gold)
+                            Text(pet.name, style = MaterialTheme.typography.titleMedium)
+                        }
                         Text("${pet.petType.name} · ${pet.breed} · ${pet.ageYears} years")
                         if (pet.vaccinationNotes.isNotBlank()) Text(pet.vaccinationNotes)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -359,165 +248,6 @@ private fun AddressEditor(
 }
 
 @Composable
-fun BookingScreen(
-    customerId: String,
-    preferredServiceId: String,
-    onOpenPets: () -> Unit,
-    onOpenAddresses: () -> Unit,
-    onOpenBooking: (String) -> Unit,
-    viewModel: BookingViewModel = hiltViewModel(),
-) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    LaunchedEffect(customerId, preferredServiceId) { viewModel.load(customerId, preferredServiceId) }
-    val confirmed = state.confirmed
-    if (confirmed != null) {
-        ScreenColumn {
-            Text("Booking requested", style = MaterialTheme.typography.headlineMedium)
-            Text("Booking ID ${confirmed.id}")
-            Text("Status ${confirmed.status.name}")
-            PriceText(confirmed.amountMinorUnits, confirmed.currencyCode)
-            Text("Payment is not collected in this phase.")
-            OutlinedButton(onClick = { onOpenBooking(confirmed.id) }) { Text("View booking") }
-        }
-        return
-    }
-    when {
-        state.loading -> LoadingBlock()
-        state.error != null -> StateMessage("Booking is unavailable", state.error!!) {
-            viewModel.load(customerId, preferredServiceId)
-        }
-        else -> {
-            val catalogue = state.catalogue ?: return
-            val services = catalogue.services.filter { service ->
-                state.petType == null || service.petTypes.isEmpty() || state.petType!!.name in service.petTypes
-            }
-            val pets = state.pets.filter { state.petType == null || it.petType == state.petType }
-            val packages = catalogue.packages.filter { pack ->
-                state.serviceId.isBlank() || pack.serviceIds.isEmpty() || state.serviceId in pack.serviceIds
-            }
-            val addons = catalogue.addons.filter { addon ->
-                state.serviceId.isBlank() || addon.serviceIds.isEmpty() || state.serviceId in addon.serviceIds
-            }
-            val slots = state.slots.filter { slot ->
-                (state.date.isBlank() || slot.date == state.date) &&
-                    (slot.serviceId.isBlank() || state.serviceId.isBlank() || slot.serviceId == state.serviceId)
-            }
-            ScreenColumn {
-                Text("Book appointment", style = MaterialTheme.typography.headlineMedium)
-                SectionTitle("Pet type")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PetType.entries.forEach { type ->
-                        FilterChip(
-                            selected = state.petType == type,
-                            onClick = { viewModel.update { it.copy(petType = type, petId = "") } },
-                            label = { Text(type.name) },
-                        )
-                    }
-                }
-                SectionTitle("Pet")
-                if (pets.isEmpty()) {
-                    Text("No matching pet is saved.")
-                    OutlinedButton(onClick = onOpenPets) { Text("Add a pet") }
-                }
-                pets.forEach { pet ->
-                    FilterChip(
-                        selected = state.petId == pet.id,
-                        onClick = { viewModel.update { it.copy(petId = pet.id, breed = pet.breed) } },
-                        label = { Text(pet.name) },
-                    )
-                }
-                OutlinedTextField(
-                    state.breed,
-                    { value -> viewModel.update { it.copy(breed = value) } },
-                    label = { Text("Breed") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                SectionTitle("Service")
-                services.forEach { service ->
-                    FilterChip(
-                        selected = state.serviceId == service.id,
-                        onClick = { viewModel.update { it.copy(serviceId = service.id, packageId = "", addonIds = emptySet(), slotId = "") } },
-                        label = { Text("${service.name} · ${formatMinorUnits(service.priceMinorUnits, service.currencyCode)}") },
-                    )
-                }
-                SectionTitle("Package")
-                FilterChip(
-                    selected = state.packageId.isBlank(),
-                    onClick = { viewModel.update { it.copy(packageId = "") } },
-                    label = { Text("No package") },
-                )
-                packages.forEach { pack ->
-                    FilterChip(
-                        selected = state.packageId == pack.id,
-                        onClick = { viewModel.update { it.copy(packageId = pack.id) } },
-                        label = { Text("${pack.name} · ${formatMinorUnits(pack.priceMinorUnits, pack.currencyCode)}") },
-                    )
-                }
-                SectionTitle("Add-ons")
-                if (addons.isEmpty()) Text("No add-ons apply to this service.")
-                addons.forEach { addon ->
-                    FilterChip(
-                        selected = addon.id in state.addonIds,
-                        onClick = {
-                            viewModel.update { current ->
-                                val next = current.addonIds.toMutableSet()
-                                if (!next.add(addon.id)) next.remove(addon.id)
-                                current.copy(addonIds = next)
-                            }
-                        },
-                        label = { Text("${addon.name} · ${formatMinorUnits(addon.priceMinorUnits, addon.currencyCode)}") },
-                    )
-                }
-                SectionTitle("Date and time slot")
-                OutlinedTextField(
-                    state.date,
-                    { value -> viewModel.update { it.copy(date = value, slotId = "") } },
-                    label = { Text("Date YYYY-MM-DD") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (state.slots.isEmpty()) {
-                    Text("No time slots are published in Firestore.")
-                } else if (slots.isEmpty()) {
-                    Text("No published slots match this date and service.")
-                }
-                slots.forEach { slot ->
-                    FilterChip(
-                        selected = state.slotId == slot.id,
-                        onClick = { viewModel.update { it.copy(slotId = slot.id, date = slot.date) } },
-                        label = { Text("${slot.date} ${slot.startTime}-${slot.endTime}") },
-                    )
-                }
-                SectionTitle("Service address")
-                if (state.addresses.isEmpty()) {
-                    Text("No service address is saved.")
-                    OutlinedButton(onClick = onOpenAddresses) { Text("Add an address") }
-                }
-                state.addresses.forEach { address ->
-                    FilterChip(
-                        selected = state.addressId == address.id,
-                        onClick = { viewModel.update { it.copy(addressId = address.id) } },
-                        label = { Text(address.summary()) },
-                    )
-                }
-                Text("Reference photo upload is unavailable on the free plan.")
-                OutlinedTextField(
-                    state.instructions,
-                    { value -> viewModel.update { it.copy(instructions = value) } },
-                    label = { Text("Special instructions") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                viewModel.quoteLabel()?.let { Text("Amount from the current catalogue: $it") }
-                if (state.submitError != null) Text(state.submitError!!)
-                ActionRow(
-                    primary = if (state.submitting) "Submitting…" else "Submit booking",
-                    onPrimary = { if (!state.submitting) viewModel.submit(customerId) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun HistoryScreen(
     customerId: String,
     onOpenBooking: (String) -> Unit,
@@ -528,22 +258,53 @@ fun HistoryScreen(
     when (val current = state) {
         LoadState.Loading -> LoadingBlock()
         is LoadState.Failed -> StateMessage("Bookings could not load", current.message) { viewModel.refresh(customerId) }
-        is LoadState.Empty -> StateMessage("No booking history", current.message) { viewModel.refresh(customerId) }
-        is LoadState.Ready -> ScreenColumn {
-            Text("Booking history", style = MaterialTheme.typography.headlineMedium)
-            current.value.forEach { booking ->
-                StudioCard(Modifier.clickable { onOpenBooking(booking.id) }) {
-                    Text(booking.serviceName.ifBlank { booking.id }, style = MaterialTheme.typography.titleMedium)
-                    Text("${booking.scheduledDate} ${booking.scheduledStart} · ${booking.status.displayLabel()}")
-                    Text("Booking ID ${booking.id}")
-                    PriceText(booking.amountMinorUnits, booking.currencyCode)
-                }
+        is LoadState.Empty, is LoadState.Ready -> {
+            var historyTab by remember { mutableStateOf(false) }
+            val bookings = (current as? LoadState.Ready)?.value.orEmpty()
+            val ongoing = bookings.filter {
+                it.status != BookingStatus.COMPLETED &&
+                    it.status != BookingStatus.CANCELLED &&
+                    it.status != BookingStatus.REJECTED &&
+                    it.status != BookingStatus.REFUNDED
             }
-            SectionTitle("Grooming history")
-            val completed = viewModel.groomingHistory(current.value)
-            if (completed.isEmpty()) Text("No completed bookings yet.")
-            completed.forEach { booking ->
-                Text("${booking.scheduledDate} · ${booking.serviceName} · ${booking.petName}")
+            val history = bookings.filter { it !in ongoing }
+            val visible = if (historyTab) history else ongoing
+            ScreenColumn {
+                Text("Booking", style = MaterialTheme.typography.headlineMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Cream)
+                        .padding(4.dp),
+                ) {
+                    BookingTab("Ongoing", selected = !historyTab, modifier = Modifier.weight(1f)) { historyTab = false }
+                    BookingTab("History", selected = historyTab, modifier = Modifier.weight(1f)) { historyTab = true }
+                }
+                if (visible.isEmpty()) {
+                    Text(if (historyTab) "No past bookings yet." else "No ongoing bookings.")
+                }
+                visible.forEach { booking ->
+                    StudioCard(Modifier.clickable { onOpenBooking(booking.id) }) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(booking.status.displayLabel(), color = Gold, style = MaterialTheme.typography.labelMedium)
+                            Text("#${booking.id.takeLast(8).uppercase()}", color = InkSoft, style = MaterialTheme.typography.labelMedium)
+                        }
+                        Text(booking.serviceName.ifBlank { "Studio service" }, style = MaterialTheme.typography.titleMedium, color = Gold)
+                        Text("${booking.scheduledStart}   ${booking.scheduledDate}", style = MaterialTheme.typography.headlineSmall)
+                        Text("1 Pet  ·  ${booking.petName}", color = InkSoft)
+                        if (booking.assignedStaffName.isNotBlank()) {
+                            Text("Pet Hero  ·  ${booking.assignedStaffName}")
+                        }
+                        PriceText(booking.amountMinorUnits, booking.currencyCode)
+                        if (studio.manjupets.model.PaymentEligibility.canCustomerSettle(booking)) {
+                            Text("Payment due · tap to pay", color = Gold, style = MaterialTheme.typography.titleSmall)
+                        } else {
+                            Text("Payment: ${booking.paymentStatus}", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text("View booking  →", color = Gold, style = MaterialTheme.typography.titleSmall)
+                    }
+                }
             }
         }
     }
@@ -553,6 +314,7 @@ fun HistoryScreen(
 fun BookingDetailScreen(
     customerId: String,
     bookingId: String,
+    autoPay: Boolean = false,
     onOpenLiveMap: () -> Unit = {},
     viewModel: HistoryViewModel = hiltViewModel(),
     engagementViewModel: CustomerEngagementViewModel = hiltViewModel(),
@@ -560,11 +322,45 @@ fun BookingDetailScreen(
 ) {
     val detail by viewModel.detail.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val contact by viewModel.contact.collectAsStateWithLifecycle()
     val paymentNotice by engagementViewModel.notice.collectAsStateWithLifecycle()
     val busy by engagementViewModel.busy.collectAsStateWithLifecycle()
+    val checkoutOrder by engagementViewModel.checkoutOrder.collectAsStateWithLifecycle()
+    val paidBookingId by engagementViewModel.paidBookingId.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var paymentReference by remember { mutableStateOf("") }
     val walkSession by remember(bookingId) { liveWalkViewModel.observeWalk(bookingId) }
         .collectAsStateWithLifecycle(initialValue = null)
     LaunchedEffect(bookingId) { viewModel.loadDetail(customerId, bookingId) }
+    LaunchedEffect(autoPay, detail, engagementViewModel.checkoutConfigured) {
+        val booking = (detail as? LoadState.Ready)?.value ?: return@LaunchedEffect
+        val onlineMethod = booking.paymentMethod == CheckoutMethod.UPI.name ||
+            booking.paymentMethod == CheckoutMethod.CARD.name
+        if (autoPay && engagementViewModel.checkoutConfigured && onlineMethod &&
+            PaymentEligibility.canCustomerSettle(booking)
+        ) {
+            engagementViewModel.initiatePayment(booking.id)
+        }
+    }
+    LaunchedEffect(paidBookingId) {
+        if (paidBookingId == bookingId) viewModel.loadDetail(customerId, bookingId)
+    }
+    androidx.compose.runtime.DisposableEffect(bookingId) {
+        RazorpayCheckoutHost.onVerifiedNeeded = { orderId, paymentId, signature ->
+            engagementViewModel.verifyCheckout(bookingId, orderId, paymentId, signature)
+        }
+        RazorpayCheckoutHost.onFailed = { engagementViewModel.reportCheckoutError(it) }
+        onDispose {
+            RazorpayCheckoutHost.onVerifiedNeeded = null
+            RazorpayCheckoutHost.onFailed = null
+        }
+    }
+    LaunchedEffect(checkoutOrder) {
+        val order = checkoutOrder ?: return@LaunchedEffect
+        val method = (detail as? LoadState.Ready)?.value?.paymentMethod.orEmpty()
+        RazorpayCheckoutHost.open(order, method)
+        engagementViewModel.consumeCheckoutOrder()
+    }
     when (val current = detail) {
         LoadState.Loading -> LoadingBlock()
         is LoadState.Empty -> StateMessage("Booking missing", current.message)
@@ -589,25 +385,74 @@ fun BookingDetailScreen(
                     Text(booking.addressSummary)
                     if (booking.specialInstructions.isNotBlank()) Text(booking.specialInstructions)
                     PriceText(booking.amountMinorUnits, booking.currencyCode)
+                    Text("Payment: ${booking.paymentMethod.ifBlank { "Not selected" }} · ${booking.paymentStatus}")
+                    if (booking.assignedStaffName.isNotBlank()) Text("Walker: ${booking.assignedStaffName}")
                 }
                 if (message != null) Text(message!!)
                 if (paymentNotice != null) Text(paymentNotice!!)
-                if (studio.manjupets.model.PaymentEligibility.canCustomerPay(booking.status)) {
-                    StudioSurfaceCard {
-                        Text("Online payment", style = MaterialTheme.typography.titleMedium)
-                        if (engagementViewModel.checkoutConfigured) {
-                            Button(
-                                onClick = { engagementViewModel.initiatePayment(booking.id) },
-                                enabled = !busy,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Pay Now (Razorpay)") }
-                        } else {
-                            Text("Online Razorpay checkout is not enabled on this free Spark build. The studio will confirm payment separately.")
-                            OutlinedButton(
-                                onClick = { engagementViewModel.initiatePayment(booking.id) },
-                                enabled = !busy,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Why payment is unavailable") }
+                StudioSurfaceCard {
+                    Text("Payment", style = MaterialTheme.typography.titleMedium)
+                    when {
+                        booking.paymentStatus == BookingPaymentStatus.PAID.name ->
+                            Text("Payment received. Thank you.")
+                        booking.status == BookingStatus.REQUESTED || booking.status == BookingStatus.UNDER_REVIEW || booking.status == BookingStatus.APPROVED ->
+                            Text("Payment opens after your booking is confirmed.")
+                        PaymentEligibility.canCustomerSettle(booking) -> {
+                            Text("Amount due: ${formatMinorUnits(booking.amountMinorUnits, booking.currencyCode)}")
+                            val onlineMethod = booking.paymentMethod == CheckoutMethod.UPI.name ||
+                                booking.paymentMethod == CheckoutMethod.CARD.name
+                            if (engagementViewModel.checkoutConfigured && onlineMethod) {
+                                Text("Pay securely with UPI or card.")
+                                Button(
+                                    onClick = { engagementViewModel.initiatePayment(booking.id) },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(if (busy) "Opening checkout…" else "Pay now") }
+                            } else {
+                                when (booking.paymentMethod) {
+                                    CheckoutMethod.UPI.name -> {
+                                        val upiId = contact?.upiId.orEmpty()
+                                        if (upiId.isBlank()) {
+                                            Text("The studio UPI ID is not published yet. Contact the studio to pay.")
+                                        } else {
+                                            Text("Pay $upiId with any UPI app, then submit the reference.")
+                                            Button(
+                                                onClick = {
+                                                    val amount = booking.amountMinorUnits / 100.0
+                                                    val uri = Uri.parse(
+                                                        "upi://pay?pa=${Uri.encode(upiId)}" +
+                                                            "&pn=${Uri.encode(contact?.studioName?.ifBlank { "Manju Pets Studio" } ?: "Manju Pets Studio")}" +
+                                                            "&am=${"%.2f".format(amount)}" +
+                                                            "&cu=${Uri.encode(booking.currencyCode.ifBlank { "INR" })}" +
+                                                            "&tn=${Uri.encode("Manju Pets ${booking.id.takeLast(8)}")}",
+                                                    )
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                                    }
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) { Text("Pay with UPI") }
+                                        }
+                                        OutlinedTextField(
+                                            paymentReference,
+                                            { paymentReference = it },
+                                            label = { Text("UPI reference / UTR") },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Button(
+                                            onClick = { viewModel.submitPaymentReference(customerId, booking.id, paymentReference) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) { Text("Submit UPI reference") }
+                                    }
+                                    CheckoutMethod.CARD.name ->
+                                        Text("Pay by card with the studio. We'll confirm once the payment is collected.")
+                                    else ->
+                                        Text("Pay cash to the walker or studio. We'll confirm once cash is collected.")
+                                }
+                            }
+                            if (booking.paymentStatus == BookingPaymentStatus.SUBMITTED.name) {
+                                Text("Reference submitted: ${booking.paymentReference}")
+                            }
                         }
                     }
                 }
@@ -635,23 +480,87 @@ fun BookingDetailScreen(
 }
 
 @Composable
+private fun BookingTab(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Gold else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (selected) Color.White else Ink, style = MaterialTheme.typography.titleSmall)
+    }
+}
+
+@Composable
 fun AccountScreen(
     profile: UserProfile,
     onAddresses: () -> Unit,
     onRewards: () -> Unit,
     onPaymentsAndReviews: () -> Unit,
+    onPets: () -> Unit,
     onSignOut: () -> Unit,
+    petsViewModel: PetsViewModel = hiltViewModel(),
 ) {
+    val petsState by petsViewModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(profile.uid) { petsViewModel.refresh(profile.uid) }
+    val pets = (petsState as? LoadState.Ready)?.value.orEmpty()
     ScreenColumn {
-        Text("Account", style = MaterialTheme.typography.headlineMedium)
+        Text("My Profile", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth())
         StudioCard {
-            Text(profile.displayName, style = MaterialTheme.typography.titleMedium)
-            Text(profile.email)
-            Text(profile.role.name)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(Gold),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(profile.displayName.take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.titleLarge)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(profile.displayName, style = MaterialTheme.typography.titleMedium)
+                    Text(profile.email, color = InkSoft)
+                }
+            }
         }
-        OutlinedButton(onClick = onAddresses, modifier = Modifier.fillMaxWidth()) { Text("Manage addresses") }
-        OutlinedButton(onClick = onRewards, modifier = Modifier.fillMaxWidth()) { Text("Memberships, Loyalty & Referrals") }
-        OutlinedButton(onClick = onPaymentsAndReviews, modifier = Modifier.fillMaxWidth()) { Text("Payments, Reviews & Alerts") }
-        OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) { Text("Sign out") }
+        Text("Your Pets (${pets.size})", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onPets)) {
+                Box(
+                    modifier = Modifier.size(64.dp).clip(CircleShape).background(Gold),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = "Add Pet", tint = Color.White)
+                }
+                Text("Add Pet", color = Gold, style = MaterialTheme.typography.labelMedium)
+            }
+            pets.forEach { pet ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onPets)) {
+                    Box(
+                        modifier = Modifier.size(64.dp).clip(CircleShape).background(Cream),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(pet.name.take(1).uppercase(), style = MaterialTheme.typography.titleLarge)
+                    }
+                    Text(pet.name, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        ProfileMenuCard("Membership", onRewards)
+        ProfileMenuCard("Service Address", onAddresses)
+        ProfileMenuCard("Payments, Reviews & Alerts", onPaymentsAndReviews)
+        ProfileMenuCard("Logout", onSignOut)
+    }
+}
+
+@Composable
+private fun ProfileMenuCard(label: String, onClick: () -> Unit) {
+    StudioCard(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.titleSmall)
+            Text("›", color = InkSoft, style = MaterialTheme.typography.titleLarge)
+        }
     }
 }

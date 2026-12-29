@@ -9,6 +9,8 @@ interface AuthRepository {
     val firebaseConfigured: Boolean
     fun authUid(): Flow<String?>
     suspend fun signInWithGoogle(idToken: String, expectedRole: AppRole): AppResult<Unit>
+    suspend fun ensureCustomerProfile(uid: String): AppResult<Unit>
+    suspend fun ensureWalkerApplicantProfile(uid: String): AppResult<Unit>
     suspend fun signIn(email: String, password: String): AppResult<Unit>
     suspend fun signUpCustomer(name: String, email: String, password: String): AppResult<Unit>
     suspend fun signOut()

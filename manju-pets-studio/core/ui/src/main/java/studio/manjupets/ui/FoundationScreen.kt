@@ -34,9 +34,9 @@ fun FoundationScreen(
             Spacer(Modifier.height(16.dp))
             Text(
                 text = if (firebaseReady) {
-                    "Firebase project configuration is present on this build."
+                    "Studio services are connected."
                 } else {
-                    "Firebase credentials are not in this build. Add each app's google-services.json before connecting Auth, Firestore, or Messaging."
+                    "Studio services are unavailable right now."
                 },
                 style = MaterialTheme.typography.bodyMedium,
             )

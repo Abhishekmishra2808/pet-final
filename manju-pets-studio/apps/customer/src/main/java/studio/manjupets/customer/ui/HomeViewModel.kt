@@ -10,6 +10,8 @@ import kotlinx.coroutines.launch
 import studio.manjupets.common.AppResult
 import studio.manjupets.customer.data.CustomerRepository
 import studio.manjupets.customer.data.HomeFeed
+import studio.manjupets.model.CustomerBooking
+import studio.manjupets.model.PaymentEligibility
 import javax.inject.Inject
 
 @HiltViewModel
@@ -19,12 +21,17 @@ class HomeViewModel @Inject constructor(
     private val _state = MutableStateFlow<LoadState<HomeFeed>>(LoadState.Loading)
     val state: StateFlow<LoadState<HomeFeed>> = _state.asStateFlow()
 
-    fun refresh() {
+    private val _duePayments = MutableStateFlow<List<CustomerBooking>>(emptyList())
+    val duePayments: StateFlow<List<CustomerBooking>> = _duePayments.asStateFlow()
+
+    fun refresh(customerId: String = "") {
         viewModelScope.launch {
-            _state.value = LoadState.Loading
+            if (_state.value !is LoadState.Ready) {
+                _state.value = LoadState.Loading
+            }
             if (!repository.firebaseConfigured) {
                 _state.value = LoadState.Failed(
-                    "Firebase is not configured. The home screen does not invent services, offers, or prices.",
+                    "Unable to load services right now. Please try again.",
                 )
                 return@launch
             }
@@ -32,16 +39,23 @@ class HomeViewModel @Inject constructor(
                 is AppResult.Failure -> _state.value = LoadState.Failed(result.message)
                 is AppResult.Success -> {
                     val feed = result.value
-                    val empty = feed.featuredServices.isEmpty() &&
+                    val empty = feed.categories.isEmpty() &&
+                        feed.featuredServices.isEmpty() &&
                         feed.offers.isEmpty() &&
                         feed.popularPackages.isEmpty() &&
                         feed.testimonials.isEmpty() &&
                         feed.contact == null
                     _state.value = if (empty) {
-                        LoadState.Empty("No studio content has been published yet. Services, offers, packages, reviews, and contact details appear here after they are saved in Firestore.")
+                        LoadState.Empty("Services will appear here once they are published.")
                     } else {
                         LoadState.Ready(feed)
                     }
+                }
+            }
+            if (customerId.isNotBlank()) {
+                _duePayments.value = when (val bookings = repository.loadBookings(customerId)) {
+                    is AppResult.Success -> bookings.value.filter { PaymentEligibility.canCustomerSettle(it) }
+                    is AppResult.Failure -> emptyList()
                 }
             }
         }

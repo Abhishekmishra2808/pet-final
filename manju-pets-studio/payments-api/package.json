@@ -1,0 +1,21 @@
+{
+  "name": "manju-pets-payments-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vercel payment backend for Manju Pets Studio Razorpay checkout, verification, webhooks, and refunds.",
+  "engines": {
+    "node": "20.x"
+  },
+  "scripts": {
+    "dev": "node --env-file=.env server.mjs",
+    "test": "node --test test/crypto.test.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "razorpay": "^2.9.9"
+  },
+  "devDependencies": {
+    "@vercel/node": "^5.3.0",
+    "typescript": "^5.7.0"
+  }
+}

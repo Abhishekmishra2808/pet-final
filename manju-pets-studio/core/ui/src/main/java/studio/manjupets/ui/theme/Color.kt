@@ -2,8 +2,18 @@ package studio.manjupets.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val Ink = Color(0xFF171717)
-val Cream = Color(0xFFF3EBDD)
-val Gold = Color(0xFFC6A66B)
-val CreamMuted = Color(0xFFE7DCC8)
-val InkSoft = Color(0xFF3A3A3A)
+val Orange = Color(0xFFFF7A1A)
+val OrangeSoft = Color(0xFFFFE8D6)
+val Navy = Color(0xFF1B2A4A)
+val OffWhite = Color(0xFFF6F7F9)
+val SoftGray = Color(0xFFEEF0F3)
+val Muted = Color(0xFF6B7280)
+val CardWhite = Color(0xFFFFFFFF)
+val Danger = Color(0xFFE11D48)
+
+// Existing names kept so shared screens pick up the new palette.
+val Ink = Navy
+val Cream = OffWhite
+val Gold = Orange
+val CreamMuted = SoftGray
+val InkSoft = Muted

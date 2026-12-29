@@ -65,6 +65,15 @@ service cloud.firestore {
           && request.auth.uid == uid
           && request.resource.data.role == resource.data.role
           && request.resource.data.disabled == resource.data.disabled
+        )
+        || (
+          signedIn()
+          && request.auth.uid == uid
+          && resource.data.role == 'CUSTOMER'
+          && request.resource.data.role == 'STAFF'
+          && request.resource.data.disabled == resource.data.disabled
+          && exists(/databases/$(database)/documents/walker_applications/$(uid))
+          && get(/databases/$(database)/documents/walker_applications/$(uid)).data.status == 'PAID'
         );
       allow delete: if false;
     }
@@ -72,6 +81,28 @@ service cloud.firestore {
     match /customers/{uid} {
       allow read: if isAdmin() || (isCustomer() && request.auth.uid == uid);
       allow create, update: if isCustomer() && request.auth.uid == uid;
+      allow delete: if false;
+    }
+
+    match /walker_applications/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.fullName is string
+        && request.resource.data.dateOfBirth is string
+        && request.resource.data.mobileNumber is string
+        && request.resource.data.address is string
+        && request.resource.data.aadhaarPhotoUrl is string;
+      allow update: if isAdmin()
+        || (
+          signedIn()
+          && request.auth.uid == uid
+          && resource.data.status == 'REJECTED'
+          && request.resource.data.status == 'PENDING'
+          && request.resource.data.uid == uid
+        );
       allow delete: if false;
     }
 
@@ -145,15 +176,16 @@ service cloud.firestore {
         && request.resource.data.petId is string
         && request.resource.data.addressId is string
         && request.resource.data.slotId is string
+        && request.resource.data.scheduledDate is string
+        && request.resource.data.scheduledStart is string
         && request.resource.data.amountMinorUnits is number
         && request.resource.data.amountMinorUnits >= 0
         && request.resource.data.currencyCode is string
-        && !('paymentStatus' in request.resource.data);
+        && request.resource.data.paymentMethod in ['UPI', 'CARD', 'CASH']
+        && request.resource.data.paymentStatus == 'UNPAID';
       allow update: if (
           isAdmin()
-          && request.resource.data.status != 'CONFIRMED'
           && request.resource.data.status != 'REFUNDED'
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paymentStatus', 'razorpayOrderId', 'razorpayPaymentId'])
         )
         || (
           isCustomer()
@@ -164,6 +196,18 @@ service cloud.firestore {
           && request.resource.data.amountMinorUnits == resource.data.amountMinorUnits
           && request.resource.data.serviceId == resource.data.serviceId
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        )
+        || (
+          isCustomer()
+          && resource.data.customerId == request.auth.uid
+          && resource.data.status in ['CONFIRMED', 'ASSIGNED', 'PAYMENT_PENDING', 'IN_PROGRESS', 'COMPLETED']
+          && resource.data.paymentStatus in ['UNPAID', 'CHARGE_REQUESTED', 'SUBMITTED']
+          && request.resource.data.paymentStatus == 'SUBMITTED'
+          && request.resource.data.paymentMethod == resource.data.paymentMethod
+          && request.resource.data.customerId == resource.data.customerId
+          && request.resource.data.amountMinorUnits == resource.data.amountMinorUnits
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paymentStatus', 'paymentReference', 'updatedAt'])
         )
         || (
           isStaff()
@@ -211,7 +255,6 @@ service cloud.firestore {
           isAdmin()
           && request.resource.data.changedBy == request.auth.uid
           && request.resource.data.bookingId is string
-          && request.resource.data.newStatus != 'CONFIRMED'
           && request.resource.data.newStatus != 'REFUNDED'
         )
         || (
@@ -246,7 +289,8 @@ service cloud.firestore {
     match /payments/{paymentId} {
       allow read: if isAdmin()
         || (isCustomer() && resource.data.customerId == request.auth.uid);
-      allow write: if false;
+      allow create, update: if isAdmin();
+      allow delete: if false;
     }
 
     match /refunds/{refundId} {
@@ -329,7 +373,21 @@ service cloud.firestore {
 
     match /notifications/{id} {
       allow read: if signedIn() && resource.data.userId == request.auth.uid;
-      allow write: if false;
+      allow create: if isAdmin()
+        && request.resource.data.userId is string
+        && request.resource.data.title is string
+        && request.resource.data.body is string;
+      allow update, delete: if false;
+    }
+
+    match /admin_inbox/{id} {
+      allow read: if isAdmin();
+      allow create: if isCustomer()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.bookingId is string
+        && request.resource.data.type == 'BOOKING_REQUESTED';
+      allow update: if isAdmin();
+      allow delete: if false;
     }
 
     match /walk_sessions/{bookingId} {

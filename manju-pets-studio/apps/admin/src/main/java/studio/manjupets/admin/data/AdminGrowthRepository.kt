@@ -5,6 +5,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import studio.manjupets.common.AppResult
 import studio.manjupets.firebase.FirebaseStatus
 import studio.manjupets.model.CouponDiscountType
@@ -35,9 +36,45 @@ class SparkFreeRefundGateway @Inject constructor() : AdminRefundGateway {
 
     override suspend fun initiateRefund(orderId: String, reason: String): AppResult<String> =
         AppResult.Failure(
-            "Razorpay refunds require the trusted server function `initiateRazorpayRefund` in functions/src/index.ts " +
-                "(Firebase Cloud Functions requires Blaze). Secret keys are never stored in the Admin APK.",
+            "Refunds are unavailable right now. Please try again later.",
         )
+}
+
+@Singleton
+class VercelRefundGateway @Inject constructor() : AdminRefundGateway {
+    override val refundServerConfigured: Boolean
+        get() = studio.manjupets.admin.BuildConfig.PAYMENT_API_BASE_URL.isNotBlank()
+
+    override suspend fun initiateRefund(orderId: String, reason: String): AppResult<String> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val token = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
+                ?: return@withContext AppResult.Failure("Studio sign-in is required.")
+            val baseUrl = studio.manjupets.admin.BuildConfig.PAYMENT_API_BASE_URL
+            val connection = (java.net.URL("$baseUrl/api/refund").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20000
+                readTimeout = 20000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            try {
+                val body = org.json.JSONObject().put("orderId", orderId).put("reason", reason)
+                connection.outputStream.use { it.write(body.toString().toByteArray()) }
+                val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+                val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val json = runCatching { org.json.JSONObject(text.ifBlank { "{}" }) }.getOrElse { org.json.JSONObject() }
+                if (connection.responseCode in 200..299) {
+                    AppResult.Success(json.optString("refundId").ifBlank { "refund" })
+                } else {
+                    AppResult.Failure(json.optString("error").ifBlank { "Refund server error (${connection.responseCode})." })
+                }
+            } catch (error: Exception) {
+                AppResult.Failure(error.message ?: "Could not reach the payment server.")
+            } finally {
+                connection.disconnect()
+            }
+        }
 }
 
 interface AdminGrowthRepository {
@@ -143,19 +180,19 @@ class FirestoreAdminGrowthRepository @Inject constructor(
 
     private suspend fun <T> guarded(block: suspend () -> T): AppResult<T> {
         if (!firebaseStatus.isConfigured()) {
-            return AppResult.Failure("Firebase is not configured. Add apps/admin/google-services.json first.")
+            return AppResult.Failure("Unable to load payments right now. Please try again.")
         }
         return try {
             AppResult.Success(block())
         } catch (error: Exception) {
-            AppResult.Failure(error.message ?: "Admin request failed.", error)
+            AppResult.Failure(error.message ?: "Unable to complete this request.", error)
         }
     }
 
     private fun db(): FirebaseFirestore = FirebaseFirestore.getInstance()
 
     private fun requireAdminUid(): String =
-        FirebaseAuth.getInstance().currentUser?.uid ?: error("Admin sign-in is required.")
+        FirebaseAuth.getInstance().currentUser?.uid ?: error("Studio sign-in is required.")
 
     private fun DocumentSnapshot.toPayment(): PaymentRecord? {
         if (!exists()) return null

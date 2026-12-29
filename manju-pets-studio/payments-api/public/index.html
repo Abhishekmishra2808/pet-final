@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Manju Pets Studio Checkout</title>
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <style>
+      body {
+        margin: 0;
+        font-family: Arial, sans-serif;
+        background: #f6f7f9;
+        color: #1b2a4a;
+      }
+      main {
+        max-width: 420px;
+        margin: 48px auto;
+        background: #fff;
+        border-radius: 18px;
+        padding: 24px;
+        box-shadow: 0 8px 24px rgba(27, 42, 74, 0.08);
+      }
+      h1 { margin-top: 0; font-size: 24px; }
+      label { display: block; margin: 12px 0 6px; font-size: 14px; }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 10px 12px;
+        border: 1px solid #e5e7eb;
+        border-radius: 10px;
+      }
+      button {
+        width: 100%;
+        margin-top: 18px;
+        border: 0;
+        border-radius: 12px;
+        padding: 12px;
+        background: #ff7a1a;
+        color: #fff;
+        font-size: 16px;
+        cursor: pointer;
+      }
+      #status { margin-top: 16px; min-height: 24px; }
+      .error { color: #e11d48; }
+      .ok { color: #047857; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Pay with Razorpay</h1>
+      <p>Standard Checkout for Manju Pets Studio. Amount is in paise.</p>
+      <label for="amount">Amount (paise)</label>
+      <input id="amount" type="number" min="100" value="10000" />
+      <button id="pay">Pay now</button>
+      <div id="status"></div>
+    </main>
+    <script>
+      const statusEl = document.getElementById("status");
+      const payButton = document.getElementById("pay");
+
+      function setStatus(message, kind) {
+        statusEl.textContent = message;
+        statusEl.className = kind || "";
+      }
+
+      payButton.addEventListener("click", async () => {
+        const amount = Number(document.getElementById("amount").value);
+        setStatus("Creating order...");
+        payButton.disabled = true;
+        try {
+          const configRes = await fetch("/api/config");
+          const config = await configRes.json();
+          if (!configRes.ok) throw new Error(config.error || "Could not load Razorpay key.");
+
+          const orderRes = await fetch("/api/create-order", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ amount, currency: "INR", receipt: "web_" + Date.now() }),
+          });
+          const order = await orderRes.json();
+          if (!orderRes.ok) throw new Error(order.error || "Could not create order.");
+
+          const checkout = new Razorpay({
+            key: config.key_id,
+            amount: order.amount,
+            currency: order.currency,
+            name: "Manju Pets Studio",
+            description: "Standard Checkout",
+            order_id: order.order_id,
+            handler: async function (response) {
+              setStatus("Verifying payment...");
+              const verifyRes = await fetch("/api/verify-payment", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  razorpay_order_id: response.razorpay_order_id,
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_signature: response.razorpay_signature,
+                }),
+              });
+              const verify = await verifyRes.json();
+              if (!verifyRes.ok) {
+                setStatus(verify.error || "Payment verification failed.", "error");
+                return;
+              }
+              setStatus("Payment verified: " + response.razorpay_payment_id, "ok");
+            },
+            modal: {
+              ondismiss: function () {
+                setStatus("Payment cancelled.", "error");
+              },
+            },
+          });
+
+          checkout.on("payment.failed", function (response) {
+            const message = response.error && response.error.description
+              ? response.error.description
+              : "Payment failed.";
+            setStatus(message, "error");
+          });
+
+          checkout.open();
+          setStatus("Checkout opened.");
+        } catch (error) {
+          setStatus(error.message || "Could not start checkout.", "error");
+        } finally {
+          payButton.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>

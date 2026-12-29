@@ -1,10 +1,11 @@
 package studio.manjupets.staff.ui
 
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -17,6 +18,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import studio.manjupets.model.UserProfile
+import studio.manjupets.ui.StudioBottomBar
+import studio.manjupets.ui.StudioTab
 
 @Composable
 fun StaffAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
@@ -25,29 +28,24 @@ fun StaffAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
     val route = backStack?.destination?.route.orEmpty()
     val viewModel: StaffWorkspaceViewModel = hiltViewModel()
     val tabs = listOf(
-        "schedule" to "Schedule",
-        "history" to "History",
-        "profile" to "Profile",
+        StudioTab("schedule", "Schedule", Icons.Outlined.WorkOutline),
+        StudioTab("history", "History", Icons.Outlined.History),
+        StudioTab("profile", "Profile", Icons.Outlined.Person),
     )
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                tabs.forEach { (tabRoute, label) ->
-                    NavigationBarItem(
-                        selected = route == tabRoute || route.startsWith("$tabRoute/"),
-                        onClick = {
-                            navController.navigate(tabRoute) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Text(label.take(1)) },
-                        label = { Text(label) },
-                    )
-                }
-            }
+            StudioBottomBar(
+                tabs = tabs,
+                isSelected = { tab -> route == tab.route || route.startsWith("${tab.route}/") || (tab.route == "schedule" && route.startsWith("job/")) },
+                onSelect = { tabRoute ->
+                    navController.navigate(tabRoute) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+            )
         },
     ) { padding ->
         NavHost(

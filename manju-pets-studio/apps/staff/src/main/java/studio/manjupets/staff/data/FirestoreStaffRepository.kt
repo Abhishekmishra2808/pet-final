@@ -212,7 +212,7 @@ class FirestoreStaffRepository @Inject constructor(
     private suspend fun <T> guarded(block: suspend () -> T): AppResult<T> {
         if (!firebaseConfigured) {
             return AppResult.Failure(
-                "Firebase is not configured. Add apps/staff/google-services.json before loading staff assignments.",
+                "Unable to load jobs right now. Please try again.",
             )
         }
         return try {

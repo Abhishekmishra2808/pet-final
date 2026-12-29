@@ -13,6 +13,7 @@ import studio.manjupets.customer.data.CustomerPaymentGateway
 import studio.manjupets.customer.data.RewardsSnapshot
 import studio.manjupets.model.InAppNotification
 import studio.manjupets.model.PaymentRecord
+import studio.manjupets.model.RazorpayCheckoutOrder
 import javax.inject.Inject
 
 @HiltViewModel
@@ -37,6 +38,12 @@ class CustomerEngagementViewModel @Inject constructor(
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _checkoutOrder = MutableStateFlow<RazorpayCheckoutOrder?>(null)
+    val checkoutOrder: StateFlow<RazorpayCheckoutOrder?> = _checkoutOrder.asStateFlow()
+
+    private val _paidBookingId = MutableStateFlow<String?>(null)
+    val paidBookingId: StateFlow<String?> = _paidBookingId.asStateFlow()
 
     fun clearNotice() {
         _notice.value = null
@@ -84,13 +91,45 @@ class CustomerEngagementViewModel @Inject constructor(
         viewModelScope.launch {
             _busy.value = true
             when (val res = paymentGateway.requestOrder(bookingId)) {
+                is AppResult.Success -> _checkoutOrder.value = res.value
+                is AppResult.Failure -> _notice.value = res.message
+            }
+            _busy.value = false
+        }
+    }
+
+    fun consumeCheckoutOrder() {
+        _checkoutOrder.value = null
+    }
+
+    fun verifyCheckout(
+        bookingId: String,
+        orderId: String,
+        paymentId: String,
+        signature: String,
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            when (
+                val res = paymentGateway.verifyPayment(
+                    bookingId = bookingId,
+                    razorpayOrderId = orderId,
+                    razorpayPaymentId = paymentId,
+                    razorpaySignature = signature,
+                )
+            ) {
                 is AppResult.Success -> {
-                    _notice.value = "Razorpay order ${res.value.razorpayOrderId} created. Launch Razorpay Standard Checkout."
+                    _notice.value = "Payment verified."
+                    _paidBookingId.value = bookingId
                 }
                 is AppResult.Failure -> _notice.value = res.message
             }
             _busy.value = false
         }
+    }
+
+    fun reportCheckoutError(message: String) {
+        _notice.value = message
     }
 
     fun submitReview(customerId: String, customerName: String, rating: Int, comment: String) {

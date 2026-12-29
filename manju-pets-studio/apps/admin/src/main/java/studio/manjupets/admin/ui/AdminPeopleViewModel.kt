@@ -95,6 +95,18 @@ class AdminPeopleViewModel @Inject constructor(
         }
     }
 
+    fun reviewWalkerApplication(uid: String, approve: Boolean, note: String) {
+        mutate(if (approve) "Walker approved. The refundable deposit is now visible in the walker app." else "Walker application rejected.") {
+            repository.reviewWalkerApplication(uid, approve, note)
+        }
+    }
+
+    fun markWalkerDepositReceived(uid: String) {
+        mutate("Walker deposit marked received. The walker account is now active.") {
+            repository.markWalkerDepositReceived(uid, "ADMIN_MARKED")
+        }
+    }
+
     private fun mutate(successMsg: String, block: suspend () -> AppResult<Unit>) {
         viewModelScope.launch {
             _busy.value = true

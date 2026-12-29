@@ -79,7 +79,7 @@ fun AdminGrowthScreen(
                         if (data.payments.isEmpty()) {
                             StudioSurfaceCard {
                                 Text(
-                                    "No Razorpay transactions yet. Payments appear once the trusted payment backend in functions/src/index.ts is deployed.",
+                                    "No online payments yet.",
                                     color = InkSoft,
                                 )
                             }
@@ -100,7 +100,7 @@ fun AdminGrowthScreen(
                                     Text("Order: ${pay.razorpayOrderId} · Payment: ${pay.razorpayPaymentId.ifBlank { "Pending" }}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
                                     if (PaymentEligibility.canAdminInitiateRefund(pay)) {
                                         OutlinedButton(
-                                            onClick = { viewModel.initiateRefund(pay.razorpayOrderId, refundReason.ifBlank { "Admin refund" }) },
+                                            onClick = { viewModel.initiateRefund(pay.razorpayOrderId, refundReason.ifBlank { "Studio refund" }) },
                                             enabled = !busy,
                                         ) { Text("Initiate Refund") }
                                     }

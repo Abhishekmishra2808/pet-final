@@ -22,6 +22,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import studio.manjupets.model.AppRole
 import studio.manjupets.model.BookingLifecycle
+import studio.manjupets.model.BookingPaymentStatus
+import studio.manjupets.model.BookingStatus
+import studio.manjupets.model.PaymentEligibility
 import studio.manjupets.model.displayLabel
 import studio.manjupets.ui.LiveWalkSummaryCard
 import studio.manjupets.ui.StudioDarkHeroCard
@@ -54,6 +57,7 @@ fun AdminBookingDetailScreen(
     var assignmentNotes by remember { mutableStateOf("") }
     var selectedSlotId by remember { mutableStateOf("") }
     var rescheduleReason by remember { mutableStateOf("") }
+    var paymentReference by remember { mutableStateOf("") }
 
     when (val current = state) {
         AdminLoadState.Loading -> StudioLoadingBlock("Loading booking details...")
@@ -108,17 +112,22 @@ fun AdminBookingDetailScreen(
                     if (booking.specialInstructions.isNotBlank()) {
                         Text("Special instructions: ${booking.specialInstructions}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
                     }
+                    Text("Payment method: ${booking.paymentMethod.ifBlank { "Not selected" }}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Payment status: ${booking.paymentStatus}", style = MaterialTheme.typography.bodyMedium)
+                    if (booking.paymentReference.isNotBlank()) {
+                        Text("Payment reference: ${booking.paymentReference}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
+                    }
                 }
 
                 StudioSurfaceCard {
                     StudioSectionHeader("Lifecycle Transitions")
                     Text(
-                        "Current state: ${booking.status.displayLabel()}. CONFIRMED and REFUNDED remain server-only for payment safety.",
+                        "Current state: ${booking.status.displayLabel()}. Assign a walker to confirm the request.",
                         style = MaterialTheme.typography.bodySmall,
                         color = InkSoft,
                     )
                     if (nextStatuses.isEmpty()) {
-                        Text("No further admin status transitions available from this state.", color = InkSoft)
+                        Text("No further status changes are available.", color = InkSoft)
                     } else {
                         OutlinedTextField(
                             value = statusReason,
@@ -140,7 +149,7 @@ fun AdminBookingDetailScreen(
 
                 if (BookingLifecycle.canAssignStaff(booking.status)) {
                     StudioSurfaceCard {
-                        StudioSectionHeader("Manual Staff Assignment")
+                        StudioSectionHeader("Assign walker and confirm")
                         detail.assignment?.let { existing ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Currently assigned: ${existing.staffName}", style = MaterialTheme.typography.bodyMedium)
@@ -168,7 +177,7 @@ fun AdminBookingDetailScreen(
                                 enabled = !busy && selectedStaffId.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Assign Selected Staff")
+                                Text("Assign walker and confirm")
                             }
                         }
                     }
@@ -206,6 +215,43 @@ fun AdminBookingDetailScreen(
 
                 walkSession?.let { session ->
                     LiveWalkSummaryCard(session = session)
+                }
+
+                if (PaymentEligibility.bookingPickedByAdmin(booking.status) || booking.paymentStatus == BookingPaymentStatus.PAID.name) {
+                    StudioSurfaceCard {
+                        StudioSectionHeader("Customer payment")
+                        Text(
+                            "Customer chose ${booking.paymentMethod.ifBlank { "a payment method" }}. Payment opens after this booking is confirmed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkSoft,
+                        )
+                        if (PaymentEligibility.canAdminCharge(booking) && booking.paymentStatus == BookingPaymentStatus.UNPAID.name) {
+                            Button(
+                                onClick = { viewModel.requestCharge(booking.id) },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Charge customer") }
+                        }
+                        if (booking.paymentStatus != BookingPaymentStatus.PAID.name) {
+                            if (booking.paymentMethod == "CASH" || booking.paymentStatus == BookingPaymentStatus.SUBMITTED.name) {
+                                OutlinedTextField(
+                                    value = paymentReference,
+                                    onValueChange = { paymentReference = it },
+                                    label = { Text("Cash note or submitted UPI reference") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Button(
+                                    onClick = { viewModel.markPaymentReceived(booking.id, paymentReference) },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text("Mark payment received") }
+                            } else {
+                                Text("Waiting for the customer to complete payment.", color = InkSoft)
+                            }
+                        } else {
+                            Text("Payment received.", color = Gold)
+                        }
+                    }
                 }
 
                 StudioSurfaceCard {

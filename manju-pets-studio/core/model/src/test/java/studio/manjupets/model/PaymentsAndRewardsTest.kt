@@ -10,10 +10,43 @@ class PaymentsAndRewardsTest {
     @Test
     fun paymentEligibilityMatchesLifecycleRules() {
         assertFalse(PaymentEligibility.canCustomerPay(BookingStatus.REQUESTED))
-        assertTrue(PaymentEligibility.canCustomerPay(BookingStatus.APPROVED))
+        assertFalse(PaymentEligibility.canCustomerPay(BookingStatus.APPROVED))
         assertTrue(PaymentEligibility.canCustomerPay(BookingStatus.ASSIGNED))
         assertTrue(PaymentEligibility.canCustomerPay(BookingStatus.PAYMENT_PENDING))
-        assertFalse(PaymentEligibility.canCustomerPay(BookingStatus.CONFIRMED))
+        assertTrue(PaymentEligibility.canCustomerPay(BookingStatus.CONFIRMED))
+        val completedUnpaid = CustomerBooking(
+            id = "b1",
+            customerId = "c1",
+            petId = "p1",
+            petName = "Coco",
+            petType = "DOG",
+            breed = "Indie",
+            serviceId = "s1",
+            serviceName = "Dog Walking",
+            packageId = "",
+            packageName = "",
+            addonIds = emptyList(),
+            addonNames = emptyList(),
+            slotId = "slot1",
+            scheduledDate = "2026-12-21",
+            scheduledStart = "10:00",
+            addressId = "a1",
+            addressSummary = "Bengaluru",
+            specialInstructions = "",
+            status = BookingStatus.COMPLETED,
+            amountMinorUnits = 49900,
+            currencyCode = "INR",
+            paymentMethod = CheckoutMethod.UPI.name,
+            paymentStatus = BookingPaymentStatus.UNPAID.name,
+        )
+        val confirmedUnpaid = completedUnpaid.copy(status = BookingStatus.CONFIRMED)
+        val requestedUnpaid = completedUnpaid.copy(status = BookingStatus.REQUESTED)
+        assertTrue(PaymentEligibility.canAdminCharge(completedUnpaid))
+        assertTrue(PaymentEligibility.canCustomerSettle(completedUnpaid))
+        assertTrue(PaymentEligibility.canCustomerSettle(confirmedUnpaid))
+        assertFalse(PaymentEligibility.canCustomerSettle(requestedUnpaid))
+        assertTrue(PaymentEligibility.canCustomerSettle(completedUnpaid.copy(paymentStatus = BookingPaymentStatus.CHARGE_REQUESTED.name)))
+        assertFalse(PaymentEligibility.canAdminCharge(completedUnpaid.copy(paymentStatus = BookingPaymentStatus.PAID.name)))
 
         val captured = PaymentRecord("p1", "b1", "c1", "order_1", "pay_1", 100000, "INR", "upi", PaymentStatus.CAPTURED, 0L)
         val created = captured.copy(status = PaymentStatus.CREATED, razorpayPaymentId = "")

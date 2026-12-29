@@ -41,6 +41,7 @@ class FirestoreCustomerRepository @Inject constructor(
             .documents.mapNotNull { it.toReview() }
         val contactSnap = db().collection("business_profile").document("studio").get().await()
         HomeFeed(
+            categories = catalogue.categories,
             featuredServices = catalogue.services.filter { it.featured },
             offers = offers,
             popularPackages = catalogue.packages.filter { it.popular },
@@ -156,8 +157,6 @@ class FirestoreCustomerRepository @Inject constructor(
             db().collection("service_addons").document(addon.id).get().await().toAddon()
                 ?: error("An add-on is no longer in the catalogue.")
         }
-        val slot = db().collection("availability_slots").document(draft.slot!!.id).get().await().toSlot()
-            ?: error("The selected time slot is no longer available.")
         val pet = db().collection("pets").document(draft.pet!!.id).get().await().toPet()
             ?: error("The selected pet is no longer saved.")
         val address = db().collection("addresses").document(draft.address!!.id).get().await().toAddress()
@@ -171,10 +170,16 @@ class FirestoreCustomerRepository @Inject constructor(
             service = service,
             selectedPackage = pack,
             addons = addons,
-            slot = slot,
+            scheduledDate = draft.scheduledDate,
+            scheduledStart = draft.scheduledStart,
             address = address,
         )
         BookingDraftValidator.error(fresh)?.let { error(it) }
+        val scheduledDate = runCatching { java.time.LocalDate.parse(fresh.scheduledDate) }.getOrNull()
+            ?: error("Select a valid date.")
+        if (scheduledDate.isBefore(java.time.LocalDate.now())) {
+            error("Select today or a later date.")
+        }
         val amount = BookingQuote.totalMinorUnits(service, pack, addons)
         val currency = BookingQuote.currencyCode(service, pack, addons)
         val bookingRef = db().collection("bookings").document()
@@ -190,9 +195,9 @@ class FirestoreCustomerRepository @Inject constructor(
             "packageName" to (pack?.name ?: ""),
             "addonIds" to addons.map { it.id },
             "addonNames" to addons.map { it.name },
-            "slotId" to slot.id,
-            "scheduledDate" to slot.date,
-            "scheduledStart" to slot.startTime,
+            "slotId" to "",
+            "scheduledDate" to fresh.scheduledDate,
+            "scheduledStart" to fresh.scheduledStart,
             "addressId" to address.id,
             "addressSummary" to address.summary(),
             "specialInstructions" to fresh.specialInstructions.trim(),
@@ -200,10 +205,28 @@ class FirestoreCustomerRepository @Inject constructor(
             "status" to BookingStatus.REQUESTED.name,
             "amountMinorUnits" to amount,
             "currencyCode" to currency,
+            "paymentMethod" to (fresh.paymentMethod?.name ?: error("Select UPI, card, or cash.")),
+            "paymentStatus" to "UNPAID",
+            "paymentReference" to "",
             "createdAt" to Timestamp.now(),
             "updatedAt" to Timestamp.now(),
         )
         bookingRef.set(payload).await()
+        runCatching {
+            db().collection("admin_inbox").add(
+                mapOf(
+                    "type" to "BOOKING_REQUESTED",
+                    "bookingId" to bookingRef.id,
+                    "customerId" to customerId,
+                    "serviceName" to service.name,
+                    "scheduledDate" to fresh.scheduledDate,
+                    "scheduledStart" to fresh.scheduledStart,
+                    "amountMinorUnits" to amount,
+                    "createdAt" to Timestamp.now(),
+                    "read" to false,
+                ),
+            ).await()
+        }
         runCatching {
             db().collection("booking_status_history").add(
                 mapOf(
@@ -264,6 +287,34 @@ class FirestoreCustomerRepository @Inject constructor(
         }
     }
 
+    override suspend fun loadContact(): AppResult<BusinessContact?> = guarded {
+        val contactSnap = db().collection("business_profile").document("studio").get().await()
+        if (contactSnap.exists()) contactSnap.toContact() else null
+    }
+
+    override suspend fun submitPaymentReference(
+        customerId: String,
+        bookingId: String,
+        reference: String,
+    ): AppResult<Unit> = guarded {
+        requireCustomer(customerId)
+        val trimmed = reference.trim()
+        if (trimmed.length < 4) error("Enter the UPI reference or transaction ID.")
+        val booking = db().collection("bookings").document(bookingId).get().await().toBooking()
+            ?: error("That booking was not found.")
+        if (booking.customerId != customerId) error("That booking is not on this account.")
+        if (!studio.manjupets.model.PaymentEligibility.canCustomerSettle(booking)) {
+            error("Payment opens after your booking is confirmed.")
+        }
+        db().collection("bookings").document(bookingId).update(
+            mapOf(
+                "paymentStatus" to "SUBMITTED",
+                "paymentReference" to trimmed,
+                "updatedAt" to Timestamp.now(),
+            ),
+        ).await()
+    }
+
     private suspend fun loadCatalogueOrThrow(): CatalogueFeed {
         val categories = db().collection("service_categories").whereEqualTo("active", true).get().await()
             .documents.mapNotNull { it.toCategory() }
@@ -283,7 +334,7 @@ class FirestoreCustomerRepository @Inject constructor(
     private suspend fun <T> guarded(block: suspend () -> T): AppResult<T> {
         if (!firebaseConfigured) {
             return AppResult.Failure(
-                "Firebase is not configured. Add this app's google-services.json before loading catalogue or booking data.",
+                "Unable to load studio data right now. Please try again.",
             )
         }
         return try {
@@ -432,6 +483,7 @@ class FirestoreCustomerRepository @Inject constructor(
             email = getString("email").orEmpty(),
             address = getString("address").orEmpty(),
             supportNote = getString("supportNote").orEmpty(),
+            upiId = getString("upiId").orEmpty(),
         )
     }
 
@@ -461,6 +513,11 @@ class FirestoreCustomerRepository @Inject constructor(
             status = status,
             amountMinorUnits = amount,
             currencyCode = getString("currencyCode").orEmpty(),
+            assignedStaffId = getString("assignedStaffId").orEmpty(),
+            assignedStaffName = getString("assignedStaffName").orEmpty(),
+            paymentMethod = getString("paymentMethod").orEmpty(),
+            paymentStatus = getString("paymentStatus").orEmpty().ifBlank { "UNPAID" },
+            paymentReference = getString("paymentReference").orEmpty(),
         )
     }
 

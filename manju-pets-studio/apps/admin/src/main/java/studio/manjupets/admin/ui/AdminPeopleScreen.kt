@@ -1,5 +1,7 @@
 package studio.manjupets.admin.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -20,11 +22,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import studio.manjupets.model.StaffJobRole
 import studio.manjupets.model.StaffProfile
+import studio.manjupets.model.WalkerApplication
+import studio.manjupets.model.WalkerApplicationStatus
+import studio.manjupets.model.WalkerDeposit
 import studio.manjupets.model.displayLabel
 import studio.manjupets.ui.StudioDarkHeroCard
 import studio.manjupets.ui.StudioLoadingBlock
@@ -39,6 +45,7 @@ import studio.manjupets.ui.theme.Gold
 import studio.manjupets.ui.theme.InkSoft
 
 private enum class PeopleTab(val label: String) {
+    APPLICATIONS("Applications"),
     STAFF("Staff"),
     CUSTOMERS("Customers"),
 }
@@ -52,7 +59,7 @@ fun AdminPeopleScreen(
     val state by viewModel.people.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableStateOf(PeopleTab.STAFF) }
+    var tab by rememberSaveable { mutableStateOf(PeopleTab.APPLICATIONS) }
 
     when (val current = state) {
         AdminLoadState.Loading -> StudioLoadingBlock("Loading staff and customers...")
@@ -74,14 +81,26 @@ fun AdminPeopleScreen(
                             selected = tab == item,
                             onClick = { tab = item },
                             label = {
-                                val count = if (item == PeopleTab.STAFF) data.staff.size else data.customers.size
+                                val count = when (item) {
+                                    PeopleTab.APPLICATIONS -> data.walkerApplications.size
+                                    PeopleTab.STAFF -> data.staff.size
+                                    PeopleTab.CUSTOMERS -> data.customers.size
+                                }
                                 Text("${item.label} ($count)")
                             },
                         )
                     }
                 }
 
-                if (tab == PeopleTab.STAFF) {
+                if (tab == PeopleTab.APPLICATIONS) {
+                    WalkerApplicationsSection(
+                        applications = data.walkerApplications,
+                        busy = busy,
+                        onApprove = { uid -> viewModel.reviewWalkerApplication(uid, true, "") },
+                        onReject = { uid, note -> viewModel.reviewWalkerApplication(uid, false, note) },
+                        onMarkPaid = viewModel::markWalkerDepositReceived,
+                    )
+                } else if (tab == PeopleTab.STAFF) {
                     StaffManagementSection(
                         staff = data.staff,
                         invites = data.invites,
@@ -366,6 +385,78 @@ fun AdminStaffAssignmentsScreen(
                         OutlinedButton(onClick = { onOpenBooking(item.bookingId) }) { Text("Open Booking") }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WalkerApplicationsSection(
+    applications: List<WalkerApplication>,
+    busy: Boolean,
+    onApprove: (String) -> Unit,
+    onReject: (String, String) -> Unit,
+    onMarkPaid: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    StudioSectionHeader("Walker applications", "${applications.count { it.status == WalkerApplicationStatus.PENDING }} pending")
+    if (applications.isEmpty()) {
+        StudioSurfaceCard {
+            Text("No walker registration requests yet.", color = InkSoft)
+        }
+        return
+    }
+    applications.forEach { application ->
+        var rejectNote by remember(application.uid) { mutableStateOf("") }
+        StudioSurfaceCard {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(application.fullName.ifBlank { application.email }, style = MaterialTheme.typography.titleMedium)
+                StudioStatusPill(application.status.displayLabel(), highlighted = application.status == WalkerApplicationStatus.PENDING)
+            }
+            Text(application.email, style = MaterialTheme.typography.bodySmall, color = InkSoft)
+            Text("DOB: ${application.dateOfBirth} · ${application.mobileNumber}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
+            Text(application.address, style = MaterialTheme.typography.bodySmall)
+            if (application.aadhaarPhotoUrl.isNotBlank()) {
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(application.aadhaarPhotoUrl)))
+                    },
+                ) { Text("View Aadhaar photo") }
+            }
+            if (application.reviewNote.isNotBlank()) {
+                Text(application.reviewNote, color = InkSoft)
+            }
+            when (application.status) {
+                WalkerApplicationStatus.PENDING -> {
+                    OutlinedTextField(
+                        value = rejectNote,
+                        onValueChange = { rejectNote = it },
+                        label = { Text("Rejection note") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { onApprove(application.uid) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Approve") }
+                        OutlinedButton(
+                            onClick = { onReject(application.uid, rejectNote.ifBlank { "Please update your details and apply again." }) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Reject") }
+                    }
+                }
+                WalkerApplicationStatus.APPROVED -> {
+                    Text("Approved. The walker can now pay the refundable ${WalkerDeposit.DISPLAY_AMOUNT} deposit.", color = Gold)
+                    OutlinedButton(
+                        onClick = { onMarkPaid(application.uid) },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Mark deposit received") }
+                }
+                WalkerApplicationStatus.PAID -> Text("Deposit received. Walker account is active.", color = Gold)
+                WalkerApplicationStatus.REJECTED -> Text("Rejected. The walker can submit a new request.", color = InkSoft)
             }
         }
     }

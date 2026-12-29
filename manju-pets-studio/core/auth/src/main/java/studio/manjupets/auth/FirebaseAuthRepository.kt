@@ -40,33 +40,15 @@ class FirebaseAuthRepository @Inject constructor(
         return try {
             val credential = GoogleAuthProvider.getCredential(idToken, null)
             val result = FirebaseAuth.getInstance().signInWithCredential(credential).await()
-            val user = result.user ?: return AppResult.Failure("Google sign-in did not return a Firebase user.")
+            val user = result.user ?: return AppResult.Failure("Google sign-in did not complete. Please try again.")
             val uid = user.uid
             val email = user.email?.trim()?.lowercase().orEmpty()
             val displayName = user.displayName?.trim().orEmpty().ifBlank { email.substringBefore("@") }
 
             if (expectedRole == AppRole.CUSTOMER && email.isNotEmpty()) {
-                val db = FirebaseFirestore.getInstance()
-                val userRef = db.collection("users").document(uid)
-                if (!userRef.get().await().exists()) {
-                    val now = Timestamp.now()
-                    userRef.set(
-                        mapOf(
-                            "email" to email,
-                            "displayName" to displayName,
-                            "role" to AppRole.CUSTOMER.name,
-                            "disabled" to false,
-                            "createdAt" to now,
-                        ),
-                    ).await()
-                    db.collection("customers").document(uid).set(
-                        mapOf(
-                            "userId" to uid,
-                            "displayName" to displayName,
-                            "email" to email,
-                            "createdAt" to now,
-                        ),
-                    ).await()
+                when (val created = ensureCustomerProfile(uid)) {
+                    is AppResult.Failure -> return created
+                    is AppResult.Success -> Unit
                 }
             }
             AppResult.Success(Unit)
@@ -125,12 +107,83 @@ class FirebaseAuthRepository @Inject constructor(
         if (firebaseConfigured) FirebaseAuth.getInstance().signOut()
     }
 
+    override suspend fun ensureCustomerProfile(uid: String): AppResult<Unit> {
+        missingConfig()?.let { return it }
+        return try {
+            val authUser = FirebaseAuth.getInstance().currentUser
+                ?: return AppResult.Failure("Google sign-in did not complete. Please try again.")
+            if (authUser.uid != uid) return AppResult.Failure("Signed-in account does not match.")
+            val email = authUser.email?.trim()?.lowercase().orEmpty()
+            if (email.isEmpty()) return AppResult.Failure("This Google account has no email address.")
+            val displayName = authUser.displayName?.trim().orEmpty().ifBlank { email.substringBefore("@") }
+            val db = FirebaseFirestore.getInstance()
+            val userRef = db.collection("users").document(uid)
+            val existing = userRef.get().await()
+            if (!existing.exists()) {
+                val now = Timestamp.now()
+                userRef.set(
+                    mapOf(
+                        "email" to email,
+                        "displayName" to displayName,
+                        "role" to AppRole.CUSTOMER.name,
+                        "disabled" to false,
+                        "createdAt" to now,
+                    ),
+                ).await()
+            }
+            val customerRef = db.collection("customers").document(uid)
+            if (!customerRef.get().await().exists() &&
+                (existing.getString("role") ?: AppRole.CUSTOMER.name) == AppRole.CUSTOMER.name
+            ) {
+                customerRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "displayName" to displayName,
+                        "email" to email,
+                        "createdAt" to Timestamp.now(),
+                    ),
+                ).await()
+            }
+            AppResult.Success(Unit)
+        } catch (error: Exception) {
+            AppResult.Failure(error.message ?: "Could not create the customer profile.", error)
+        }
+    }
+
+    override suspend fun ensureWalkerApplicantProfile(uid: String): AppResult<Unit> {
+        missingConfig()?.let { return it }
+        return try {
+            val authUser = FirebaseAuth.getInstance().currentUser
+                ?: return AppResult.Failure("Google sign-in did not complete. Please try again.")
+            if (authUser.uid != uid) return AppResult.Failure("Signed-in account does not match.")
+            val email = authUser.email?.trim()?.lowercase().orEmpty()
+            if (email.isEmpty()) return AppResult.Failure("This Google account has no email address.")
+            val displayName = authUser.displayName?.trim().orEmpty().ifBlank { email.substringBefore("@") }
+            val userRef = FirebaseFirestore.getInstance().collection("users").document(uid)
+            val existing = userRef.get().await()
+            if (!existing.exists()) {
+                userRef.set(
+                    mapOf(
+                        "email" to email,
+                        "displayName" to displayName,
+                        "role" to AppRole.CUSTOMER.name,
+                        "disabled" to false,
+                        "createdAt" to Timestamp.now(),
+                    ),
+                ).await()
+            }
+            AppResult.Success(Unit)
+        } catch (error: Exception) {
+            AppResult.Failure(error.message ?: "Could not start walker registration.", error)
+        }
+    }
+
     override suspend fun loadProfile(uid: String): AppResult<UserProfile> {
         missingConfig()?.let { return AppResult.Failure(it.message) }
         return try {
             val snap = FirebaseFirestore.getInstance().collection("users").document(uid).get().await()
             if (!snap.exists()) {
-                return AppResult.Failure("No profile exists for this account yet (UID: $uid). For Admin access, create users/$uid with role ADMIN in Firestore.")
+                return AppResult.Failure("This account is not set up yet.")
             }
             val role = runCatching { AppRole.valueOf(snap.getString("role").orEmpty()) }.getOrNull()
                 ?: return AppResult.Failure("This account has no valid role.")
@@ -189,7 +242,7 @@ class FirebaseAuthRepository @Inject constructor(
             val invite = inviteRef.get().await()
             val claimedByThisUser = invite.getString("claimedBy") == uid
             if (!invite.exists() || (invite.getBoolean("claimed") == true && !claimedByThisUser)) {
-                return AppResult.Failure("This staff account was not invited by an admin.")
+                return AppResult.Failure("This staff account has not been invited yet.")
             }
             if (!existing.exists()) {
                 db.collection("users").document(uid).set(
@@ -232,7 +285,7 @@ class FirebaseAuthRepository @Inject constructor(
         val normalized = email.trim().lowercase()
         if (!normalized.contains("@")) return AppResult.Failure("Enter a staff email address.")
         val uid = FirebaseAuth.getInstance().currentUser?.uid
-            ?: return AppResult.Failure("Admin sign-in is required.")
+            ?: return AppResult.Failure("Studio sign-in is required.")
         return try {
             FirebaseFirestore.getInstance().collection("staff_invites").document(normalized).set(
                 mapOf(
@@ -250,8 +303,8 @@ class FirebaseAuthRepository @Inject constructor(
 
     override fun expectedRoleMessage(expected: AppRole): String = when (expected) {
         AppRole.CUSTOMER -> "This app is for customer accounts."
-        AppRole.STAFF -> "This app is for invited staff accounts."
-        AppRole.ADMIN -> "This app is for admin accounts."
+        AppRole.STAFF -> "This app is for walkers and studio staff."
+        AppRole.ADMIN -> "This app is for studio accounts."
     }
 
     private suspend fun deleteCurrentUserIfPossible() {
@@ -265,7 +318,7 @@ class FirebaseAuthRepository @Inject constructor(
     private fun missingConfig(): AppResult.Failure? {
         if (firebaseConfigured) return null
         return AppResult.Failure(
-            "Firebase is not configured. Add this app's google-services.json and enable Google sign-in.",
+            "Sign-in is unavailable right now. Please try again later.",
         )
     }
 }

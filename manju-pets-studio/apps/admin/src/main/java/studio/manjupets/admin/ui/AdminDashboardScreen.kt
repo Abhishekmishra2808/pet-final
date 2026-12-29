@@ -46,9 +46,9 @@ fun AdminDashboardScreen(
             val metrics = current.value
             StudioScrollScreen {
                 StudioDarkHeroCard(
-                    badge = "MANJU PETS STUDIO · ADMIN",
-                    title = "Welcome, ${profile.displayName.ifBlank { "Admin" }}",
-                    subtitle = "Live operational overview from Cloud Firestore.",
+                    badge = "MANJU PETS STUDIO",
+                    title = "Welcome, ${profile.displayName.ifBlank { "Studio" }}",
+                    subtitle = "Today's bookings, customers, and studio activity.",
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(onClick = onOpenBookings, modifier = Modifier.weight(1f)) {
@@ -57,6 +57,17 @@ fun AdminDashboardScreen(
                         OutlinedButton(onClick = viewModel::refresh, modifier = Modifier.weight(1f)) {
                             Text("Refresh")
                         }
+                    }
+                }
+
+                if (metrics.pendingBookings > 0) {
+                    StudioSurfaceCard {
+                        Text("New booking requests", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${metrics.pendingBookings} request${if (metrics.pendingBookings == 1) "" else "s"} waiting. Pick a walker to confirm and send payment to the customer app.",
+                            color = InkSoft,
+                        )
+                        Button(onClick = onOpenBookings, modifier = Modifier.fillMaxWidth()) { Text("Review new requests") }
                     }
                 }
 
@@ -89,7 +100,7 @@ fun AdminDashboardScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        "Totals reflect Firestore booking amounts. Verified Razorpay payment settlement requires the server payment phase.",
+                        "Totals are based on booking amounts.",
                         style = MaterialTheme.typography.bodySmall,
                         color = InkSoft,
                     )

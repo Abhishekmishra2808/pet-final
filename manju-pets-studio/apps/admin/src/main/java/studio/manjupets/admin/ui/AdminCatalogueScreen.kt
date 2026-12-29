@@ -60,7 +60,7 @@ fun AdminCatalogueScreen(
         is AdminLoadState.Ready -> {
             val catalog = current.value
             StudioScrollScreen {
-                StudioSectionHeader("Live Service Catalogue", trailing = "Firestore")
+                StudioSectionHeader("Service catalogue")
                 Text(
                     "Changes saved here update the Customer App immediately without an APK release.",
                     style = MaterialTheme.typography.bodySmall,

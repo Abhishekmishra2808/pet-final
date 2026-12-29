@@ -16,6 +16,7 @@ import studio.manjupets.model.PaymentRecord
 import studio.manjupets.model.PaymentStatus
 import studio.manjupets.model.RazorpayCheckoutOrder
 import studio.manjupets.model.ReferralRecord
+import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -37,6 +38,12 @@ data class RewardsSnapshot(
 interface CustomerPaymentGateway {
     val checkoutConfigured: Boolean
     suspend fun requestOrder(bookingId: String): AppResult<RazorpayCheckoutOrder>
+    suspend fun verifyPayment(
+        bookingId: String,
+        razorpayOrderId: String,
+        razorpayPaymentId: String,
+        razorpaySignature: String,
+    ): AppResult<Unit>
 }
 
 @Singleton
@@ -45,10 +52,58 @@ class SparkFreePaymentGateway @Inject constructor() : CustomerPaymentGateway {
 
     override suspend fun requestOrder(bookingId: String): AppResult<RazorpayCheckoutOrder> =
         AppResult.Failure(
-            "Online Razorpay checkout requires a trusted payment server to create orders and verify signatures " +
-                "(Firebase Cloud Functions requires the Blaze plan). Your booking stays safely unconfirmed until " +
-                "the backend in functions/src/index.ts is deployed. See docs/PHASE6.md.",
+            "Online payment is unavailable right now. Please try again later.",
         )
+
+    override suspend fun verifyPayment(
+        bookingId: String,
+        razorpayOrderId: String,
+        razorpayPaymentId: String,
+        razorpaySignature: String,
+    ): AppResult<Unit> = AppResult.Failure("Online payment is unavailable right now. Please try again later.")
+}
+
+@Singleton
+class VercelPaymentGateway @Inject constructor(
+    private val api: PaymentApiClient,
+) : CustomerPaymentGateway {
+    private val baseUrl: String = studio.manjupets.customer.BuildConfig.PAYMENT_API_BASE_URL
+
+    override val checkoutConfigured: Boolean
+        get() = baseUrl.isNotBlank()
+
+    override suspend fun requestOrder(bookingId: String): AppResult<RazorpayCheckoutOrder> {
+        return when (val result = api.post(baseUrl, "/api/create-order", JSONObject().put("bookingId", bookingId))) {
+            is AppResult.Failure -> result
+            is AppResult.Success -> AppResult.Success(
+                RazorpayCheckoutOrder(
+                    razorpayKeyId = result.value.optString("razorpayKeyId"),
+                    razorpayOrderId = result.value.optString("razorpayOrderId").ifBlank { result.value.optString("order_id") },
+                    amountMinorUnits = result.value.optLong("amountMinorUnits").takeIf { it > 0 } ?: result.value.optLong("amount"),
+                    currencyCode = result.value.optString("currencyCode").ifBlank { result.value.optString("currency") }.ifBlank { "INR" },
+                    bookingId = result.value.optString("bookingId").ifBlank { bookingId },
+                    prefillEmail = result.value.optString("prefillEmail"),
+                ),
+            )
+        }
+    }
+
+    override suspend fun verifyPayment(
+        bookingId: String,
+        razorpayOrderId: String,
+        razorpayPaymentId: String,
+        razorpaySignature: String,
+    ): AppResult<Unit> {
+        val body = JSONObject()
+            .put("bookingId", bookingId)
+            .put("razorpayOrderId", razorpayOrderId)
+            .put("razorpayPaymentId", razorpayPaymentId)
+            .put("razorpaySignature", razorpaySignature)
+        return when (val result = api.post(baseUrl, "/api/verify-payment", body)) {
+            is AppResult.Failure -> result
+            is AppResult.Success -> AppResult.Success(Unit)
+        }
+    }
 }
 
 interface CustomerEngagementRepository {
@@ -146,7 +201,7 @@ class FirestoreCustomerEngagementRepository @Inject constructor(
 
     private suspend fun <T> guarded(block: suspend () -> T): AppResult<T> {
         if (!firebaseStatus.isConfigured()) {
-            return AppResult.Failure("Firebase is not configured. Add apps/customer/google-services.json first.")
+            return AppResult.Failure("Unable to load this right now. Please try again.")
         }
         return try {
             AppResult.Success(block())

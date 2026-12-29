@@ -34,9 +34,11 @@ data class BookingDraft(
     val service: CatalogueService?,
     val selectedPackage: ServicePackageOffer?,
     val addons: List<ServiceAddonOffer>,
-    val slot: AvailabilitySlot?,
+    val scheduledDate: String,
+    val scheduledStart: String,
     val address: ServiceAddress?,
     val specialInstructions: String,
+    val paymentMethod: CheckoutMethod?,
 )
 
 object BookingDraftValidator {
@@ -67,14 +69,16 @@ object BookingDraftValidator {
         if (BookingQuote.currencyCode(service, draft.selectedPackage, draft.addons).isBlank()) {
             return "The catalogue prices do not share one currency."
         }
-        val slot = draft.slot ?: return "Select a published time slot."
-        if (!slot.active || slot.date.isBlank() || slot.startTime.isBlank()) {
-            return "That time slot is not available."
+        if (draft.scheduledDate.isBlank()) return "Select a date."
+        if (!draft.scheduledDate.matches(Regex("""\d{4}-\d{2}-\d{2}"""))) {
+            return "Select a valid date."
         }
-        if (slot.serviceId.isNotBlank() && slot.serviceId != service.id) {
-            return "That time slot is not offered for this service."
+        if (draft.scheduledStart.isBlank()) return "Select a time."
+        if (!draft.scheduledStart.matches(Regex("""\d{2}:\d{2}"""))) {
+            return "Select a valid time."
         }
         if (draft.address == null) return "Select a service address."
+        if (draft.paymentMethod == null) return "Select UPI, card, or cash."
         return null
     }
 }

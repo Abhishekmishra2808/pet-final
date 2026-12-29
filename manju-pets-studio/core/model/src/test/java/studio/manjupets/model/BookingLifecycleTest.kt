@@ -7,21 +7,20 @@ import org.junit.Test
 
 class BookingLifecycleTest {
     @Test
-    fun clientRolesCannotDirectlyConfirmOrRefundBookings() {
+    fun clientRolesCannotDirectlyRefundBookings() {
         for (role in AppRole.entries) {
             for (from in BookingStatus.entries) {
-                assertFalse(
-                    "$role must not set CONFIRMED from $from",
-                    BookingLifecycle.canTransition(from, BookingStatus.CONFIRMED, role),
-                )
                 assertFalse(
                     "$role must not set REFUNDED from $from",
                     BookingLifecycle.canTransition(from, BookingStatus.REFUNDED, role),
                 )
             }
         }
-        assertTrue(BookingLifecycle.isServerOnlyTarget(BookingStatus.CONFIRMED))
+        assertFalse(BookingLifecycle.canTransition(BookingStatus.REQUESTED, BookingStatus.CONFIRMED, AppRole.CUSTOMER))
+        assertFalse(BookingLifecycle.canTransition(BookingStatus.ASSIGNED, BookingStatus.CONFIRMED, AppRole.STAFF))
+        assertTrue(BookingLifecycle.canTransition(BookingStatus.REQUESTED, BookingStatus.CONFIRMED, AppRole.ADMIN))
         assertTrue(BookingLifecycle.isServerOnlyTarget(BookingStatus.REFUNDED))
+        assertFalse(BookingLifecycle.isServerOnlyTarget(BookingStatus.CONFIRMED))
     }
 
     @Test

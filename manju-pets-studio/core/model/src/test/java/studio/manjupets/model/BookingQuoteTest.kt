@@ -54,9 +54,11 @@ class BookingQuoteTest {
             service = service,
             selectedPackage = null,
             addons = emptyList(),
-            slot = null,
+            scheduledDate = "",
+            scheduledStart = "",
             address = null,
             specialInstructions = "",
+            paymentMethod = CheckoutMethod.UPI,
         )
         assertEquals("Select a pet or add a new one.", BookingDraftValidator.error(draft))
     }
@@ -64,7 +66,6 @@ class BookingQuoteTest {
     @Test
     fun completeDraftWithLoadedValuesIsAccepted() {
         val pet = PetProfile("pet-1", "cust-1", "Bruno", PetType.DOG, "Indie", 3, "Vaccinated")
-        val slot = AvailabilitySlot("slot-1", "2026-12-21", "10:00", "11:00", "svc-runtime", true)
         val address = ServiceAddress("addr-1", "cust-1", "Home", "12 Lake Road", "", "Bengaluru", "560001", "")
         val draft = BookingDraft(
             petType = PetType.DOG,
@@ -73,10 +74,13 @@ class BookingQuoteTest {
             service = service,
             selectedPackage = pack,
             addons = listOf(addon),
-            slot = slot,
+            scheduledDate = "2027-01-15",
+            scheduledStart = "10:30",
             address = address,
             specialInstructions = "Nervous with dryers",
+            paymentMethod = CheckoutMethod.CASH,
         )
         assertNull(BookingDraftValidator.error(draft))
+        assertEquals("Select UPI, card, or cash.", BookingDraftValidator.error(draft.copy(paymentMethod = null)))
     }
 }

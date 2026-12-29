@@ -254,6 +254,7 @@ private fun StudioContactSection(
     var email by remember(contact) { mutableStateOf(contact?.email.orEmpty()) }
     var address by remember(contact) { mutableStateOf(contact?.address.orEmpty()) }
     var supportNote by remember(contact) { mutableStateOf(contact?.supportNote.orEmpty()) }
+    var upiId by remember(contact) { mutableStateOf(contact?.upiId.orEmpty()) }
 
     StudioSurfaceCard {
         StudioSectionHeader("Studio Contact Profile")
@@ -262,8 +263,9 @@ private fun StudioContactSection(
         OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Support email") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Studio address") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = supportNote, onValueChange = { supportNote = it }, label = { Text("Support hours / note") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = upiId, onValueChange = { upiId = it }, label = { Text("Studio UPI ID") }, modifier = Modifier.fillMaxWidth())
         Button(
-            onClick = { onSave(BusinessContact(studioName, phone, email, address, supportNote)) },
+            onClick = { onSave(BusinessContact(studioName, phone, email, address, supportNote, upiId)) },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Save Studio Profile") }
@@ -272,9 +274,9 @@ private fun StudioContactSection(
 
 @Composable
 private fun AuditLogsSection(logs: List<studio.manjupets.model.AdminAuditLog>) {
-    StudioSectionHeader("Recent Admin Audit Logs", trailing = "${logs.size}")
+    StudioSectionHeader("Recent activity", trailing = "${logs.size}")
     if (logs.isEmpty()) {
-        StudioSurfaceCard { Text("No admin audit events recorded yet.", color = InkSoft) }
+        StudioSurfaceCard { Text("No recent activity yet.", color = InkSoft) }
         return
     }
     StudioSurfaceCard {

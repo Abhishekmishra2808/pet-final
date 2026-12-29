@@ -10,15 +10,16 @@ import kotlinx.coroutines.launch
 import studio.manjupets.common.AppResult
 import studio.manjupets.customer.data.CatalogueFeed
 import studio.manjupets.customer.data.CustomerRepository
-import studio.manjupets.model.AvailabilitySlot
 import studio.manjupets.model.BookingDraft
 import studio.manjupets.model.BookingDraftValidator
 import studio.manjupets.model.BookingQuote
+import studio.manjupets.model.CheckoutMethod
 import studio.manjupets.model.CustomerBooking
 import studio.manjupets.model.PetProfile
 import studio.manjupets.model.PetType
 import studio.manjupets.model.ServiceAddress
 import studio.manjupets.model.ServiceAddonOffer
+import java.time.LocalDate
 import javax.inject.Inject
 
 data class BookingUi(
@@ -27,7 +28,6 @@ data class BookingUi(
     val catalogue: CatalogueFeed? = null,
     val pets: List<PetProfile> = emptyList(),
     val addresses: List<ServiceAddress> = emptyList(),
-    val slots: List<AvailabilitySlot> = emptyList(),
     val petType: PetType? = null,
     val petId: String = "",
     val breed: String = "",
@@ -35,9 +35,10 @@ data class BookingUi(
     val packageId: String = "",
     val addonIds: Set<String> = emptySet(),
     val date: String = "",
-    val slotId: String = "",
+    val startTime: String = "",
     val addressId: String = "",
     val instructions: String = "",
+    val paymentMethod: CheckoutMethod? = null,
     val submitting: Boolean = false,
     val submitError: String? = null,
     val confirmed: CustomerBooking? = null,
@@ -56,15 +57,14 @@ class BookingViewModel @Inject constructor(
             if (!repository.firebaseConfigured) {
                 _state.value = BookingUi(
                     loading = false,
-                    error = "Firebase is not configured. A booking is not created locally.",
+                    error = "Unable to send this booking right now. Please try again.",
                 )
                 return@launch
             }
             val catalogue = repository.loadCatalogue()
             val pets = repository.loadPets(customerId)
             val addresses = repository.loadAddresses(customerId)
-            val slots = repository.loadSlots()
-            val failure = listOf(catalogue, pets, addresses, slots)
+            val failure = listOf(catalogue, pets, addresses)
                 .filterIsInstance<AppResult.Failure>()
                 .firstOrNull()
             if (failure != null) {
@@ -79,13 +79,21 @@ class BookingViewModel @Inject constructor(
                 )
                 return@launch
             }
+            val petList = (pets as AppResult.Success).value
+            val addressList = (addresses as AppResult.Success).value
+            val preferredPet = petList.singleOrNull()
+            val preferredService = feed.services.firstOrNull { it.id == preferredServiceId }
             _state.value = BookingUi(
                 loading = false,
                 catalogue = feed,
-                pets = (pets as AppResult.Success).value,
-                addresses = (addresses as AppResult.Success).value,
-                slots = (slots as AppResult.Success).value,
-                serviceId = preferredServiceId,
+                pets = petList,
+                addresses = addressList,
+                petType = preferredPet?.petType,
+                petId = preferredPet?.id.orEmpty(),
+                breed = preferredPet?.breed.orEmpty(),
+                serviceId = preferredService?.id.orEmpty(),
+                date = LocalDate.now().toString(),
+                addressId = addressList.firstOrNull()?.id.orEmpty(),
             )
         }
     }
@@ -132,7 +140,6 @@ class BookingViewModel @Inject constructor(
         val service = catalogue.services.firstOrNull { it.id == current.serviceId }
         val pack = catalogue.packages.firstOrNull { it.id == current.packageId }
         val addons: List<ServiceAddonOffer> = catalogue.addons.filter { it.id in current.addonIds }
-        val slot = current.slots.firstOrNull { it.id == current.slotId }
         val address = current.addresses.firstOrNull { it.id == current.addressId }
         return BookingDraft(
             petType = current.petType,
@@ -141,9 +148,11 @@ class BookingViewModel @Inject constructor(
             service = service,
             selectedPackage = pack,
             addons = addons,
-            slot = slot,
+            scheduledDate = current.date,
+            scheduledStart = current.startTime,
             address = address,
             specialInstructions = current.instructions,
+            paymentMethod = current.paymentMethod,
         )
     }
 }

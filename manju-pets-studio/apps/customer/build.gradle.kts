@@ -18,6 +18,13 @@ if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
 
+val localProperties = Properties()
+val localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.inputStream().use { localProperties.load(it) }
+}
+val paymentApiBaseUrl = localProperties.getProperty("payment.apiBaseUrl").orEmpty().trim().trimEnd('/')
+
 android {
     namespace = "studio.manjupets.customer"
     compileSdk = 36
@@ -27,6 +34,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
+        buildConfigField("String", "PAYMENT_API_BASE_URL", "\"$paymentApiBaseUrl\"")
     }
     signingConfigs {
         if (keystorePropertiesFile.exists()) {
@@ -57,6 +65,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -89,4 +98,5 @@ dependencies {
     implementation(libs.firebase.firestore)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
+    implementation(libs.razorpay.checkout)
 }

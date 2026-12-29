@@ -1,5 +1,8 @@
 package studio.manjupets.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,11 +19,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -36,15 +43,22 @@ fun StudioScrollScreen(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + slideInVertically { it / 18 },
     ) {
-        content()
-        Spacer(Modifier.height(24.dp))
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            content()
+            Spacer(Modifier.height(24.dp))
+        }
     }
 }
 
@@ -57,6 +71,7 @@ fun StudioSurfaceCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         border = BorderStroke(1.dp, CreamMuted),
     ) {
         Column(
@@ -78,7 +93,7 @@ fun StudioDarkHeroCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = Ink),
+        colors = CardDefaults.cardColors(containerColor = Gold),
     ) {
         Column(
             modifier = Modifier.padding(20.dp),
@@ -88,20 +103,20 @@ fun StudioDarkHeroCard(
                 Text(
                     text = badge.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = Gold,
+                    color = Color.White.copy(alpha = 0.86f),
                     fontWeight = FontWeight.SemiBold,
                 )
             }
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
-                color = Cream,
-                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Cream.copy(alpha = 0.82f),
+                color = Color.White.copy(alpha = 0.9f),
             )
             if (content != null) {
                 Spacer(Modifier.height(6.dp))
@@ -121,7 +136,7 @@ fun StudioMetricTile(
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = if (accent) Ink else Color.White),
+        colors = CardDefaults.cardColors(containerColor = if (accent) Gold else Color.White),
         border = if (accent) null else BorderStroke(1.dp, CreamMuted),
     ) {
         Column(
@@ -131,12 +146,12 @@ fun StudioMetricTile(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (accent) Gold else InkSoft,
+                color = if (accent) Color.White.copy(alpha = 0.86f) else InkSoft,
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleLarge,
-                color = if (accent) Cream else Ink,
+                color = if (accent) Color.White else Ink,
                 fontWeight = FontWeight.Bold,
             )
         }
@@ -182,20 +197,6 @@ fun StudioSectionHeader(title: String, trailing: String? = null) {
                 fontWeight = FontWeight.SemiBold,
             )
         }
-    }
-}
-
-@Composable
-fun StudioLoadingBlock(message: String = "Loading from Firestore...") {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        CircularProgressIndicator(color = Gold)
-        Spacer(Modifier.height(12.dp))
-        Text(message, style = MaterialTheme.typography.bodyMedium, color = InkSoft)
     }
 }
 

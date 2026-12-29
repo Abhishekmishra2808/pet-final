@@ -34,6 +34,9 @@ import studio.manjupets.model.StaffInviteRecord
 import studio.manjupets.model.StaffJobRole
 import studio.manjupets.model.StaffProfile
 import studio.manjupets.model.StudioOffer
+import studio.manjupets.model.WalkerApplication
+import studio.manjupets.model.WalkerApplicationStatus
+import studio.manjupets.model.WalkerDeposit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -96,6 +99,13 @@ class FirestoreAdminRepository @Inject constructor(
         if (BookingLifecycle.isServerOnlyTarget(newStatus)) {
             error("${newStatus.name} can only be set by trusted server-side payment verification.")
         }
+        if (newStatus == BookingStatus.CONFIRMED) {
+            val existing = db().collection("bookings").document(bookingId).get().await().toBooking()
+                ?: error("Booking not found.")
+            if (existing.assignedStaffId.isBlank()) {
+                error("Assign a walker before confirming the request.")
+            }
+        }
         val trimmedReason = reason.trim()
         if (BookingLifecycle.requiresReason(newStatus) && trimmedReason.isEmpty()) {
             error("Provide a reason for changing status to ${newStatus.name}.")
@@ -131,7 +141,7 @@ class FirestoreAdminRepository @Inject constructor(
             previousStatus = booking.status.name,
             newStatus = newStatus.name,
             actorUid = adminUid,
-            reason = trimmedReason.ifEmpty { "Admin updated status to ${newStatus.name}." },
+            reason = trimmedReason.ifEmpty { "Studio updated status to ${newStatus.name}." },
         )
         writeAuditLog(
             actorUid = adminUid,
@@ -151,7 +161,7 @@ class FirestoreAdminRepository @Inject constructor(
         val bookingRef = db().collection("bookings").document(bookingId)
         val booking = bookingRef.get().await().toBooking() ?: error("Booking not found.")
         if (!BookingLifecycle.canAssignStaff(booking.status)) {
-            error("Approve the booking before assigning staff.")
+            error("This booking cannot be assigned in ${booking.status.name} status.")
         }
         val staffDoc = db().collection("staff").document(staffId).get().await()
         val staff = staffDoc.toStaffProfile() ?: error("Selected staff member was not found.")
@@ -184,7 +194,7 @@ class FirestoreAdminRepository @Inject constructor(
         val customerName = booking.customerName.ifBlank {
             customerSnap.getString("displayName").orEmpty().ifBlank { "Customer" }
         }
-        val targetStatus = if (booking.status == BookingStatus.APPROVED) BookingStatus.ASSIGNED else booking.status
+        val targetStatus = BookingStatus.CONFIRMED
         val now = Timestamp.now()
 
         db().collection("booking_assignments").document(bookingId).set(
@@ -211,15 +221,29 @@ class FirestoreAdminRepository @Inject constructor(
             ),
         ).await()
 
-        bookingRef.update(
-            mapOf(
-                "status" to targetStatus.name,
-                "assignedStaffId" to staff.uid,
-                "assignedStaffName" to staff.displayName,
-                "customerName" to customerName,
-                "updatedAt" to now,
-            ),
-        ).await()
+        val paymentUpdate = mutableMapOf<String, Any>(
+            "status" to targetStatus.name,
+            "assignedStaffId" to staff.uid,
+            "assignedStaffName" to staff.displayName,
+            "customerName" to customerName,
+            "updatedAt" to now,
+        )
+        if (booking.amountMinorUnits > 0 && booking.paymentStatus != "PAID") {
+            paymentUpdate["paymentStatus"] = "CHARGE_REQUESTED"
+        }
+        bookingRef.update(paymentUpdate).await()
+        if (booking.amountMinorUnits > 0 && booking.paymentStatus != "PAID") {
+            db().collection("notifications").add(
+                mapOf(
+                    "userId" to booking.customerId,
+                    "title" to "Payment ready",
+                    "body" to "Your ${booking.serviceName} booking is confirmed. Pay ${booking.amountMinorUnits / 100} ${booking.currencyCode} from Home or Bookings.",
+                    "bookingId" to bookingId,
+                    "read" to false,
+                    "createdAt" to now,
+                ),
+            ).await()
+        }
 
         appendStatusHistory(
             bookingId = bookingId,
@@ -228,15 +252,64 @@ class FirestoreAdminRepository @Inject constructor(
             previousStatus = booking.status.name,
             newStatus = targetStatus.name,
             actorUid = adminUid,
-            reason = "Assigned staff ${staff.displayName}. ${notes.trim()}".trim(),
+            reason = "Assigned ${staff.displayName} and confirmed the request. ${notes.trim()}".trim(),
         )
         writeAuditLog(
             actorUid = adminUid,
             action = "BOOKING_ASSIGN_STAFF",
             targetCollection = "bookings",
             targetId = bookingId,
-            summary = "Assigned ${staff.displayName} (${staff.uid}) to booking $bookingId.",
+            summary = "Assigned ${staff.displayName} (${staff.uid}) and confirmed booking $bookingId.",
         )
+    }
+
+    override suspend fun requestCharge(bookingId: String): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        val bookingRef = db().collection("bookings").document(bookingId)
+        val booking = bookingRef.get().await().toBooking() ?: error("Booking not found.")
+        if (!studio.manjupets.model.PaymentEligibility.canAdminCharge(booking)) {
+            error("Payment can be requested after the booking is confirmed and before it is marked paid.")
+        }
+        bookingRef.update(
+            mapOf(
+                "paymentStatus" to "CHARGE_REQUESTED",
+                "updatedAt" to Timestamp.now(),
+            ),
+        ).await()
+        writeAuditLog(adminUid, "BOOKING_CHARGE_REQUESTED", "bookings", bookingId, "Requested payment for booking $bookingId.")
+    }
+
+    override suspend fun markPaymentReceived(bookingId: String, reference: String): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        val bookingRef = db().collection("bookings").document(bookingId)
+        val booking = bookingRef.get().await().toBooking() ?: error("Booking not found.")
+        if (!studio.manjupets.model.PaymentEligibility.bookingPickedByAdmin(booking.status)) {
+            error("Payment can be confirmed only after the booking is confirmed.")
+        }
+        if (booking.paymentStatus == "PAID") error("This booking is already marked paid.")
+        val trimmed = reference.trim().ifBlank { booking.paymentReference }
+        val now = Timestamp.now()
+        bookingRef.update(
+            mapOf(
+                "paymentStatus" to "PAID",
+                "paymentReference" to trimmed,
+                "updatedAt" to now,
+            ),
+        ).await()
+        db().collection("payments").document(bookingId).set(
+            mapOf(
+                "bookingId" to bookingId,
+                "customerId" to booking.customerId,
+                "razorpayOrderId" to "",
+                "razorpayPaymentId" to trimmed,
+                "amountMinorUnits" to booking.amountMinorUnits,
+                "currencyCode" to booking.currencyCode,
+                "method" to booking.paymentMethod.ifBlank { "CASH" },
+                "status" to "CAPTURED",
+                "createdAt" to now,
+            ),
+        ).await()
+        writeAuditLog(adminUid, "BOOKING_PAYMENT_RECEIVED", "bookings", bookingId, "Marked booking $bookingId paid by ${booking.paymentMethod}.")
     }
 
     override suspend fun rescheduleBooking(
@@ -433,7 +506,10 @@ class FirestoreAdminRepository @Inject constructor(
         val invites = db().collection("staff_invites").get().await()
             .documents.mapNotNull { it.toStaffInvite() }
             .sortedBy { it.email }
-        PeopleSnapshot(customers, staff, invites)
+        val walkerApplications = db().collection("walker_applications").get().await()
+            .documents.mapNotNull { it.toWalkerApplication() }
+            .sortedBy { it.fullName.lowercase() }
+        PeopleSnapshot(customers, staff, invites, walkerApplications)
     }
 
     override suspend fun loadCustomerDetail(customerId: String): AppResult<CustomerDetailSnapshot> = guarded {
@@ -527,6 +603,70 @@ class FirestoreAdminRepository @Inject constructor(
             staffUid,
             "Set staff $staffUid active=$enabled.",
         )
+    }
+
+    override suspend fun reviewWalkerApplication(uid: String, approve: Boolean, note: String): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        val ref = db().collection("walker_applications").document(uid)
+        val snap = ref.get().await()
+        if (!snap.exists()) error("Walker application was not found.")
+        val status = snap.getString("status").orEmpty()
+        if (status != WalkerApplicationStatus.PENDING.name) {
+            error("Only pending walker applications can be reviewed.")
+        }
+        ref.update(
+            mapOf(
+                "status" to if (approve) WalkerApplicationStatus.APPROVED.name else WalkerApplicationStatus.REJECTED.name,
+                "reviewNote" to note.trim(),
+                "reviewedBy" to adminUid,
+                "reviewedAt" to Timestamp.now(),
+                "updatedAt" to Timestamp.now(),
+            ),
+        ).await()
+        writeAuditLog(
+            adminUid,
+            if (approve) "APPROVE_WALKER" else "REJECT_WALKER",
+            "walker_applications",
+            uid,
+            if (approve) "Approved walker application $uid. Deposit payment is now unlocked." else "Rejected walker application $uid.",
+        )
+    }
+
+    override suspend fun markWalkerDepositReceived(uid: String, reference: String): AppResult<Unit> = guarded {
+        val adminUid = requireAdminUid()
+        val ref = db().collection("walker_applications").document(uid)
+        val snap = ref.get().await()
+        val application = snap.toWalkerApplication() ?: error("Walker application was not found.")
+        if (application.status != WalkerApplicationStatus.APPROVED && application.status != WalkerApplicationStatus.PAID) {
+            error("Mark the deposit only after the walker application is approved.")
+        }
+        ref.update(
+            mapOf(
+                "status" to WalkerApplicationStatus.PAID.name,
+                "razorpayPaymentId" to reference.trim().ifBlank { application.razorpayPaymentId },
+                "updatedAt" to Timestamp.now(),
+            ),
+        ).await()
+        db().collection("users").document(uid).update(
+            mapOf(
+                "role" to AppRole.STAFF.name,
+                "displayName" to application.fullName,
+                "updatedAt" to Timestamp.now(),
+            ),
+        ).await()
+        db().collection("staff").document(uid).set(
+            mapOf(
+                "userId" to uid,
+                "email" to application.email,
+                "displayName" to application.fullName,
+                "phone" to application.mobileNumber,
+                "staffRole" to StaffJobRole.WALKER.name,
+                "active" to true,
+                "createdAt" to Timestamp.now(),
+                "updatedAt" to Timestamp.now(),
+            ),
+        ).await()
+        writeAuditLog(adminUid, "WALKER_DEPOSIT_RECEIVED", "walker_applications", uid, "Marked refundable walker deposit received for $uid.")
     }
 
     override suspend fun loadStaffAssignments(staffUid: String): AppResult<List<BookingAssignment>> = guarded {
@@ -652,6 +792,7 @@ class FirestoreAdminRepository @Inject constructor(
                 "email" to contact.email.trim(),
                 "address" to contact.address.trim(),
                 "supportNote" to contact.supportNote.trim(),
+                "upiId" to contact.upiId.trim(),
                 "updatedAt" to Timestamp.now(),
             ),
         ).await()
@@ -727,20 +868,20 @@ class FirestoreAdminRepository @Inject constructor(
     private suspend fun <T> guarded(block: suspend () -> T): AppResult<T> {
         if (!firebaseConfigured) {
             return AppResult.Failure(
-                "Firebase is not configured. Add apps/admin/google-services.json before using admin operations.",
+                "Unable to load studio data right now. Please try again.",
             )
         }
         return try {
             AppResult.Success(block())
         } catch (error: Exception) {
-            AppResult.Failure(error.message ?: "Admin request failed.", error)
+            AppResult.Failure(error.message ?: "Unable to complete this request.", error)
         }
     }
 
     private fun db(): FirebaseFirestore = FirebaseFirestore.getInstance()
 
     private fun requireAdminUid(): String =
-        FirebaseAuth.getInstance().currentUser?.uid ?: error("Admin sign-in is required.")
+        FirebaseAuth.getInstance().currentUser?.uid ?: error("Studio sign-in is required.")
 
     private fun DocumentSnapshot.toBooking(): CustomerBooking? {
         if (!exists()) return null
@@ -772,6 +913,9 @@ class FirestoreAdminRepository @Inject constructor(
             assignedStaffName = getString("assignedStaffName").orEmpty(),
             customerName = getString("customerName").orEmpty(),
             customerEmail = getString("customerEmail").orEmpty(),
+            paymentMethod = getString("paymentMethod").orEmpty(),
+            paymentStatus = getString("paymentStatus").orEmpty().ifBlank { "UNPAID" },
+            paymentReference = getString("paymentReference").orEmpty(),
         )
     }
 
@@ -894,6 +1038,27 @@ class FirestoreAdminRepository @Inject constructor(
         )
     }
 
+    private fun DocumentSnapshot.toWalkerApplication(): WalkerApplication? {
+        if (!exists()) return null
+        val status = runCatching { WalkerApplicationStatus.valueOf(getString("status").orEmpty()) }
+            .getOrDefault(WalkerApplicationStatus.PENDING)
+        return WalkerApplication(
+            uid = id,
+            email = getString("email").orEmpty(),
+            fullName = getString("fullName").orEmpty(),
+            dateOfBirth = getString("dateOfBirth").orEmpty(),
+            mobileNumber = getString("mobileNumber").orEmpty(),
+            address = getString("address").orEmpty(),
+            aadhaarPhotoUrl = getString("aadhaarPhotoUrl").orEmpty(),
+            status = status,
+            reviewNote = getString("reviewNote").orEmpty(),
+            depositAmountMinorUnits = getLong("depositAmountMinorUnits") ?: WalkerDeposit.AMOUNT_MINOR_UNITS,
+            depositCurrencyCode = getString("depositCurrencyCode") ?: WalkerDeposit.CURRENCY,
+            razorpayOrderId = getString("razorpayOrderId").orEmpty(),
+            razorpayPaymentId = getString("razorpayPaymentId").orEmpty(),
+        )
+    }
+
     private fun DocumentSnapshot.toStaffInvite(): StaffInviteRecord? {
         if (!exists()) return null
         val role = runCatching { StaffJobRole.valueOf(getString("staffRole").orEmpty()) }
@@ -993,6 +1158,7 @@ class FirestoreAdminRepository @Inject constructor(
         email = getString("email").orEmpty(),
         address = getString("address").orEmpty(),
         supportNote = getString("supportNote").orEmpty(),
+        upiId = getString("upiId").orEmpty(),
     )
 
     private fun DocumentSnapshot.toAuditLog(): AdminAuditLog? {

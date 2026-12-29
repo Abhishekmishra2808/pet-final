@@ -15,6 +15,7 @@ import studio.manjupets.model.ServicePackageOffer
 import studio.manjupets.model.StudioOffer
 
 data class HomeFeed(
+    val categories: List<ServiceCategory>,
     val featuredServices: List<CatalogueService>,
     val offers: List<StudioOffer>,
     val popularPackages: List<ServicePackageOffer>,
@@ -44,4 +45,6 @@ interface CustomerRepository {
     suspend fun loadBookings(customerId: String): AppResult<List<CustomerBooking>>
     suspend fun loadBooking(customerId: String, bookingId: String): AppResult<CustomerBooking>
     suspend fun cancelRequestedBooking(customerId: String, bookingId: String): AppResult<Unit>
+    suspend fun loadContact(): AppResult<BusinessContact?>
+    suspend fun submitPaymentReference(customerId: String, bookingId: String, reference: String): AppResult<Unit>
 }

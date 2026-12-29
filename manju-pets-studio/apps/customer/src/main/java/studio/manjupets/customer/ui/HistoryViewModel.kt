@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import studio.manjupets.common.AppResult
 import studio.manjupets.customer.data.CustomerRepository
 import studio.manjupets.model.BookingStatus
+import studio.manjupets.model.BusinessContact
 import studio.manjupets.model.CustomerBooking
 import javax.inject.Inject
 
@@ -23,6 +24,8 @@ class HistoryViewModel @Inject constructor(
     val detail: StateFlow<LoadState<CustomerBooking>> = _detail.asStateFlow()
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
+    private val _contact = MutableStateFlow<BusinessContact?>(null)
+    val contact: StateFlow<BusinessContact?> = _contact.asStateFlow()
 
     fun refresh(customerId: String) {
         viewModelScope.launch {
@@ -53,6 +56,10 @@ class HistoryViewModel @Inject constructor(
                 is AppResult.Failure -> _detail.value = LoadState.Failed(result.message)
                 is AppResult.Success -> _detail.value = LoadState.Ready(result.value)
             }
+            when (val contactResult = repository.loadContact()) {
+                is AppResult.Success -> _contact.value = contactResult.value
+                is AppResult.Failure -> _contact.value = null
+            }
         }
     }
 
@@ -61,6 +68,18 @@ class HistoryViewModel @Inject constructor(
             when (val result = repository.cancelRequestedBooking(customerId, bookingId)) {
                 is AppResult.Failure -> _message.value = result.message
                 is AppResult.Success -> loadDetail(customerId, bookingId)
+            }
+        }
+    }
+
+    fun submitPaymentReference(customerId: String, bookingId: String, reference: String) {
+        viewModelScope.launch {
+            when (val result = repository.submitPaymentReference(customerId, bookingId, reference)) {
+                is AppResult.Failure -> _message.value = result.message
+                is AppResult.Success -> {
+                    _message.value = "Payment reference submitted. The studio will confirm it."
+                    loadDetail(customerId, bookingId)
+                }
             }
         }
     }

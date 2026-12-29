@@ -1,11 +1,13 @@
 package studio.manjupets.customer.ui
 
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import android.net.Uri
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -23,41 +25,48 @@ fun CustomerAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route.orEmpty()
-    val tabs = listOf("home" to "Home", "services" to "Services", "pets" to "Pets", "bookings" to "Bookings", "account" to "Account")
+    val hideBar = route.startsWith("live-walk/") || route == "book" || route.startsWith("book?")
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                tabs.forEach { (tabRoute, label) ->
-                    NavigationBarItem(
-                        selected = when (tabRoute) {
-                            "home" -> route == "home"
-                            "services" -> route.startsWith("services") || route.startsWith("book")
-                            "pets" -> route == "pets"
-                            "bookings" -> route == "bookings" || route.startsWith("booking/") || route.startsWith("live-walk/")
-                            "account" -> route in setOf("account", "addresses", "rewards", "payments")
-                            else -> route == tabRoute
-                        },
-                        onClick = {
-                            navController.navigate(tabRoute) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Text(label.take(1)) },
-                        label = { Text(label) },
-                    )
-                }
+            if (!hideBar) {
+                CustomerBottomBar(
+                    selected = when {
+                        route == "home" -> "home"
+                        route == "bookings" || route.startsWith("booking/") -> "bookings"
+                        route == "payments" -> "alerts"
+                        route in setOf("account", "addresses", "rewards", "pets") -> "me"
+                        else -> ""
+                    },
+                    onHome = { navController.navigateTab("home") },
+                    onBookings = { navController.navigateTab("bookings") },
+                    onBook = { navController.navigate("book") },
+                    onAlerts = { navController.navigateTab("payments") },
+                    onMe = { navController.navigateTab("account") },
+                )
             }
         },
     ) { padding ->
-        NavHost(navController, startDestination = "home", modifier = Modifier.padding(padding)) {
+        NavHost(
+            navController,
+            startDestination = "home",
+            modifier = Modifier.padding(padding),
+            enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 14 } },
+            exitTransition = { fadeOut(tween(160)) },
+            popEnterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(220)) { -it / 14 } },
+            popExitTransition = { fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { it / 14 } },
+        ) {
             composable("home") {
                 HomeScreen(
                     profile = profile,
                     onSearch = { query -> navController.navigate("services?q=${Uri.encode(query)}") },
                     onBook = { navController.navigate("book") },
                     onOpenService = { serviceId -> navController.navigate("book?serviceId=$serviceId") },
+                    onOpenCategory = { categoryId -> navController.navigate("services?categoryId=$categoryId") },
+                    onOpenAccount = { navController.navigateTab("account") },
+                    onOpenRewards = { navController.navigate("rewards") },
+                    onOpenSupport = { navController.navigate("account") },
+                    onOpenBooking = { bookingId -> navController.navigate("booking/$bookingId") },
+                    onPayBooking = { bookingId -> navController.navigate("booking/$bookingId?pay=1") },
                 )
             }
             composable("services") {
@@ -72,18 +81,32 @@ fun CustomerAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
                     onBookService = { navController.navigate("book?serviceId=$it") },
                 )
             }
+            composable(
+                route = "services?categoryId={categoryId}",
+                arguments = listOf(navArgument("categoryId") { type = NavType.StringType; defaultValue = "" }),
+            ) { entry ->
+                CatalogueScreen(
+                    initialQuery = "",
+                    initialCategoryId = entry.arguments?.getString("categoryId").orEmpty(),
+                    onBookService = { navController.navigate("book?serviceId=$it") },
+                )
+            }
             composable("pets") { PetsScreen(profile.uid) }
             composable("bookings") {
                 HistoryScreen(profile.uid, onOpenBooking = { navController.navigate("booking/$it") })
             }
             composable(
-                route = "booking/{id}",
-                arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                route = "booking/{id}?pay={pay}",
+                arguments = listOf(
+                    navArgument("id") { type = NavType.StringType },
+                    navArgument("pay") { type = NavType.StringType; defaultValue = "0" },
+                ),
             ) { entry ->
                 val bookingId = entry.arguments?.getString("id").orEmpty()
                 BookingDetailScreen(
                     customerId = profile.uid,
                     bookingId = bookingId,
+                    autoPay = entry.arguments?.getString("pay") == "1",
                     onOpenLiveMap = { navController.navigate("live-walk/$bookingId") },
                 )
             }
@@ -114,10 +137,35 @@ fun CustomerAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
                     onAddresses = { navController.navigate("addresses") },
                     onRewards = { navController.navigate("rewards") },
                     onPaymentsAndReviews = { navController.navigate("payments") },
+                    onPets = { navController.navigate("pets") },
                     onSignOut = onSignOut,
                 )
             }
         }
+    }
+}
+
+private fun androidx.navigation.NavHostController.navigateTab(route: String) {
+    if (route == "home") {
+        // Home is the start destination. Restoring saved tab state can reopen a nested
+        // booking screen instead of the home page.
+        val popped = popBackStack("home", inclusive = false)
+        if (!popped) {
+            navigate("home") {
+                popUpTo(graph.findStartDestination().id) {
+                    inclusive = false
+                    saveState = false
+                }
+                launchSingleTop = true
+                restoreState = false
+            }
+        }
+        return
+    }
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
     }
 }
 
@@ -128,6 +176,11 @@ private fun BookingFlow(customerId: String, serviceId: String, navController: an
         preferredServiceId = serviceId,
         onOpenPets = { navController.navigate("pets") },
         onOpenAddresses = { navController.navigate("addresses") },
-        onOpenBooking = { navController.navigate("booking/$it") },
+        onOpenBooking = { bookingId ->
+            navController.navigate("booking/$bookingId") {
+                popUpTo("home")
+            }
+        },
+        onBack = { navController.popBackStack() },
     )
 }

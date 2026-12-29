@@ -80,25 +80,24 @@ fun StaffDashboardScreen(
             val completed = StaffWorkspaceViewModel.filterAssignments(data.assignments, StaffJobFilter.COMPLETED)
             val shown = StaffWorkspaceViewModel.filterAssignments(data.assignments, filter)
 
-            StudioScrollScreen {
-                StudioDarkHeroCard(
-                    badge = "MANJU PETS STUDIO · ${data.profile.staffRole.name}",
+            CaptainScreen {
+                CaptainHero(
+                    eyebrow = data.profile.staffRole.name,
                     title = "Hello, ${data.profile.displayName}",
-                    subtitle = "Only bookings explicitly assigned to your account are shown here.",
-                ) {
-                    OutlinedButton(onClick = { viewModel.loadHome(staffUid) }) { Text("Refresh Schedule") }
-                }
+                    subtitle = "Your assigned jobs appear here after the booking is confirmed.",
+                )
+                CaptainSecondaryButton(text = "Refresh schedule", onClick = { viewModel.loadHome(staffUid) })
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StudioMetricTile("New Invites", pending.size.toString(), Modifier.weight(1f), accent = true)
-                    StudioMetricTile("Upcoming", active.size.toString(), Modifier.weight(1f))
+                    CaptainMetric("New", pending.size.toString(), Modifier.weight(1f), accent = true)
+                    CaptainMetric("Upcoming", active.size.toString(), Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StudioMetricTile("In Progress", inProgress.size.toString(), Modifier.weight(1f))
-                    StudioMetricTile("Completed", completed.size.toString(), Modifier.weight(1f))
+                    CaptainMetric("Live", inProgress.size.toString(), Modifier.weight(1f))
+                    CaptainMetric("Done", completed.size.toString(), Modifier.weight(1f))
                 }
 
-                StudioSectionHeader("Assigned Bookings", trailing = "${shown.size}")
+                StudioSectionHeader("Assigned bookings", trailing = "${shown.size}")
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -113,7 +112,7 @@ fun StaffDashboardScreen(
                 }
 
                 if (shown.isEmpty()) {
-                    StudioSurfaceCard {
+                    CaptainCard {
                         Text("No ${filter.label.lowercase()} bookings right now.", color = InkSoft)
                     }
                 } else {
@@ -143,10 +142,14 @@ fun StaffHistoryScreen(
         }
         is StaffLoadState.Ready -> {
             val completed = StaffWorkspaceViewModel.filterAssignments(current.value.assignments, StaffJobFilter.COMPLETED)
-            StudioScrollScreen {
-                StudioSectionHeader("Completed Booking History", trailing = "${completed.size}")
+            CaptainScreen {
+                CaptainHero(
+                    eyebrow = "History",
+                    title = "Completed jobs",
+                    subtitle = "Finished walks and services stay here for your records.",
+                )
                 if (completed.isEmpty()) {
-                    StudioSurfaceCard {
+                    CaptainCard {
                         Text("Completed jobs will appear here after you finish service.", color = InkSoft)
                     }
                 } else {
@@ -221,26 +224,24 @@ fun StaffJobDetailScreen(
             val nextStatuses = BookingLifecycle.allowedNextStatuses(job.bookingStatus, AppRole.STAFF)
                 .filterNot { walkJob && it == BookingStatus.IN_PROGRESS }
 
-            StudioScrollScreen {
-                OutlinedButton(onClick = onBack) { Text("Back to Schedule") }
+            CaptainScreen {
+                CaptainSecondaryButton(text = "Back to schedule", onClick = onBack)
 
                 notice?.let { msg ->
-                    StudioSurfaceCard {
+                    CaptainCard {
                         Text(msg, color = Gold)
-                        OutlinedButton(onClick = viewModel::clearNotice) { Text("Dismiss") }
+                        CaptainSecondaryButton(text = "Dismiss", onClick = viewModel::clearNotice)
                     }
                 }
 
-                StudioDarkHeroCard(
-                    badge = "JOB #${job.bookingId.take(10)}",
+                CaptainHero(
+                    eyebrow = job.assignmentStatus.name,
                     title = job.serviceName,
                     subtitle = "${job.scheduledDate} at ${job.scheduledStart} · ${job.bookingStatus.displayLabel()}",
-                ) {
-                    StudioStatusPill("Assignment: ${job.assignmentStatus.name}", highlighted = true)
-                }
+                )
 
-                StudioSurfaceCard {
-                    StudioSectionHeader("Customer, Pet & Location")
+                CaptainCard {
+                    Text("Visit details", style = MaterialTheme.typography.titleMedium)
                     Text("Customer: ${job.customerName.ifBlank { "Customer" }}", style = MaterialTheme.typography.bodyMedium)
                     Text("Pet: ${job.petName} (${job.petType}, ${job.breed})", style = MaterialTheme.typography.bodyMedium)
                     Text("Location: ${job.addressSummary}", style = MaterialTheme.typography.bodyMedium)
@@ -248,30 +249,32 @@ fun StaffJobDetailScreen(
                         Text("Customer instructions: ${job.specialInstructions}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
                     }
                     if (job.notes.isNotBlank()) {
-                        Text("Admin notes: ${job.notes}", style = MaterialTheme.typography.bodySmall, color = Gold)
+                        Text("Studio notes: ${job.notes}", style = MaterialTheme.typography.bodySmall, color = Gold)
                     }
                 }
 
                 if (job.assignmentStatus == AssignmentStatus.PENDING) {
-                    StudioSurfaceCard {
-                        StudioSectionHeader("Accept or Reject Assignment")
-                        OutlinedTextField(
+                    CaptainCard {
+                        Text("Accept or reject", style = MaterialTheme.typography.titleMedium)
+                        CaptainField(
                             value = responseNote,
                             onValueChange = { responseNote = it },
-                            label = { Text("Note (required if rejecting)") },
-                            modifier = Modifier.fillMaxWidth(),
+                            label = "Note",
+                            placeholder = "Required if rejecting",
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(
+                            CaptainPrimaryButton(
+                                text = "Accept",
                                 onClick = { viewModel.respond(staffUid, job.bookingId, AssignmentStatus.ACCEPTED, responseNote) },
                                 enabled = !busy,
                                 modifier = Modifier.weight(1f),
-                            ) { Text("Accept Job") }
-                            OutlinedButton(
+                            )
+                            CaptainSecondaryButton(
+                                text = "Reject",
                                 onClick = { viewModel.respond(staffUid, job.bookingId, AssignmentStatus.REJECTED, responseNote) },
                                 enabled = !busy,
                                 modifier = Modifier.weight(1f),
-                            ) { Text("Reject") }
+                            )
                         }
                     }
                 }
@@ -333,9 +336,9 @@ fun StaffJobDetailScreen(
                         StudioSectionHeader("Before & After Service Documentation")
                         Text(
                             if (viewModel.binaryPhotoUploadAvailable) {
-                                "Cloudinary Free Tier photo uploads are active. Pick a before/after photo from your device."
+                                "Pick a before or after photo from your device."
                             } else {
-                                "Add cloudinary.cloudName and cloudinary.uploadPreset to local.properties to enable free Cloudinary photo uploads, or save text notes below."
+                                "Photo upload is unavailable right now. You can still save a text note."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = InkSoft,
@@ -473,7 +476,7 @@ fun StaffJobDetailScreen(
                                 if (isThisJobTracking) {
                                     "Foreground GPS tracking is active (${trackerState.pointsSent} updates sent)."
                                 } else {
-                                    "Walk is marked active in Firestore. Tap Resume GPS if tracking paused."
+                                    "This walk is active. Tap Resume GPS if tracking paused."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Gold,
@@ -540,45 +543,49 @@ fun StaffProfileAndAlertsScreen(
             var phone by remember(staff) { mutableStateOf(staff.phone) }
             var availability by remember(staff) { mutableStateOf(staff.availabilityNote) }
 
-            StudioScrollScreen {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    StudioSectionHeader("Staff Profile & Alerts")
-                    OutlinedButton(onClick = onSignOut) { Text("Sign Out") }
-                }
-
+            CaptainScreen {
+                CaptainHero(
+                    eyebrow = staff.staffRole.name,
+                    title = staff.displayName,
+                    subtitle = staff.email,
+                )
                 notice?.let { msg ->
-                    StudioSurfaceCard {
+                    CaptainCard {
                         Text(msg, color = Gold)
-                        OutlinedButton(onClick = viewModel::clearNotice) { Text("Dismiss") }
+                        CaptainSecondaryButton(text = "Dismiss", onClick = viewModel::clearNotice)
                     }
                 }
-
-                StudioSurfaceCard {
-                    Text(staff.displayName, style = MaterialTheme.typography.titleMedium)
-                    Text("${staff.staffRole.name} · ${staff.email}", style = MaterialTheme.typography.bodySmall, color = Gold)
-                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone number") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = availability, onValueChange = { availability = it }, label = { Text("Availability note (e.g., Mon-Sat 9am-6pm)") }, modifier = Modifier.fillMaxWidth())
-                    Button(
+                CaptainCard {
+                    Text("Availability", style = MaterialTheme.typography.titleMedium)
+                    CaptainField(value = phone, onValueChange = { phone = it }, label = "Phone number", placeholder = "Mobile number")
+                    CaptainField(
+                        value = availability,
+                        onValueChange = { availability = it },
+                        label = "Availability note",
+                        placeholder = "Mon-Sat 9am-6pm",
+                        singleLine = false,
+                        minLines = 2,
+                    )
+                    CaptainPrimaryButton(
+                        text = "Save availability",
                         onClick = { viewModel.updateAvailability(staffUid, phone, availability) },
                         enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Update Availability") }
+                    )
                 }
-
-                StudioSectionHeader("Assignment Notifications", trailing = "${notifications.size}")
+                Text("Assignment alerts", style = MaterialTheme.typography.titleMedium)
                 if (notifications.isEmpty()) {
-                    StudioSurfaceCard {
+                    CaptainCard {
                         Text("No notifications yet. New assignment alerts appear here.", color = InkSoft)
                     }
                 } else {
-                    StudioSurfaceCard {
-                        notifications.forEachIndexed { idx, item ->
-                            if (idx > 0) HorizontalDivider(color = CreamMuted)
+                    notifications.forEach { item ->
+                        CaptainCard {
                             Text(item.title, style = MaterialTheme.typography.titleSmall)
                             Text(item.body, style = MaterialTheme.typography.bodySmall, color = InkSoft)
                         }
                     }
                 }
+                CaptainSecondaryButton(text = "Sign out", onClick = onSignOut)
             }
         }
     }
@@ -586,16 +593,14 @@ fun StaffProfileAndAlertsScreen(
 
 @Composable
 private fun StaffJobCard(job: BookingAssignment, onOpen: () -> Unit) {
-    StudioSurfaceCard {
+    CaptainCard {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(job.serviceName, style = MaterialTheme.typography.titleMedium)
             StudioStatusPill(job.assignmentStatus.name, highlighted = job.assignmentStatus == AssignmentStatus.PENDING)
         }
-        Text("${job.scheduledDate} at ${job.scheduledStart} · ${job.bookingStatus.displayLabel()}", style = MaterialTheme.typography.bodySmall, color = Gold)
-        Text("Pet: ${job.petName} (${job.petType}, ${job.breed})", style = MaterialTheme.typography.bodyMedium)
-        Text("Location: ${job.addressSummary}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
-        Button(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
-            Text("Open Job")
-        }
+        Text("${job.scheduledDate}  ·  ${job.scheduledStart}", style = MaterialTheme.typography.titleSmall, color = Gold)
+        Text("${job.petName}  ·  ${job.breed}", style = MaterialTheme.typography.bodyMedium)
+        Text(job.addressSummary, style = MaterialTheme.typography.bodySmall, color = InkSoft)
+        CaptainPrimaryButton(text = "Open job", onClick = onOpen)
     }
 }

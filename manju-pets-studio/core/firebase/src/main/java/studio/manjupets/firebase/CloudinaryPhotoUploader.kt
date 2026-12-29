@@ -35,7 +35,7 @@ class CloudinaryPhotoUploader @Inject constructor(
     ): AppResult<String> = withContext(Dispatchers.IO) {
         if (!isConfigured) {
             return@withContext AppResult.Failure(
-                "Cloudinary is not configured yet. Add cloudinary.cloudName and cloudinary.uploadPreset to manju-pets-studio/local.properties and rebuild.",
+                "Photo upload is unavailable right now. Please try again later.",
             )
         }
 

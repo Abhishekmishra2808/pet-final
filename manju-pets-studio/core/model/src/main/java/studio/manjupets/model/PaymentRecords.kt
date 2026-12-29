@@ -10,6 +10,19 @@ enum class PaymentStatus {
     REFUNDED,
 }
 
+enum class CheckoutMethod {
+    UPI,
+    CARD,
+    CASH,
+}
+
+enum class BookingPaymentStatus {
+    UNPAID,
+    CHARGE_REQUESTED,
+    SUBMITTED,
+    PAID,
+}
+
 data class PaymentRecord(
     val id: String,
     val bookingId: String,
@@ -46,12 +59,42 @@ data class RazorpayCheckoutOrder(
 )
 
 object PaymentEligibility {
-    fun canCustomerPay(status: BookingStatus): Boolean = status in setOf(
-        BookingStatus.APPROVED,
+    private val pickedStatuses = setOf(
+        BookingStatus.CONFIRMED,
         BookingStatus.ASSIGNED,
         BookingStatus.PAYMENT_PENDING,
+        BookingStatus.IN_PROGRESS,
+        BookingStatus.COMPLETED,
     )
+
+    fun bookingPickedByAdmin(status: BookingStatus): Boolean = status in pickedStatuses
+
+    fun canCustomerPay(status: BookingStatus): Boolean = bookingPickedByAdmin(status)
+
+    fun canAdminCharge(booking: CustomerBooking): Boolean =
+        bookingPickedByAdmin(booking.status) &&
+            booking.paymentStatus != BookingPaymentStatus.PAID.name &&
+            booking.amountMinorUnits > 0
+
+    fun canCustomerSettle(booking: CustomerBooking): Boolean =
+        bookingPickedByAdmin(booking.status) &&
+            booking.amountMinorUnits > 0 &&
+            booking.paymentStatus != BookingPaymentStatus.PAID.name &&
+            booking.paymentStatus in setOf(
+                BookingPaymentStatus.UNPAID.name,
+                BookingPaymentStatus.CHARGE_REQUESTED.name,
+                BookingPaymentStatus.SUBMITTED.name,
+            )
 
     fun canAdminInitiateRefund(payment: PaymentRecord): Boolean =
         payment.status == PaymentStatus.CAPTURED && payment.razorpayPaymentId.isNotBlank()
 }
+
+fun CheckoutMethod.displayLabel(): String = when (this) {
+    CheckoutMethod.UPI -> "UPI"
+    CheckoutMethod.CARD -> "Card"
+    CheckoutMethod.CASH -> "Cash"
+}
+
+fun parseCheckoutMethod(raw: String): CheckoutMethod? =
+    runCatching { CheckoutMethod.valueOf(raw.trim().uppercase()) }.getOrNull()

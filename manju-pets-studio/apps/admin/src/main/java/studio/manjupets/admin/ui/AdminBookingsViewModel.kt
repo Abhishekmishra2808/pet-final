@@ -87,8 +87,20 @@ class AdminBookingsViewModel @Inject constructor(
     }
 
     fun assignStaff(bookingId: String, staffId: String, notes: String) {
-        runAction(bookingId, "Staff assigned to booking.") {
+        runAction(bookingId, "Walker assigned and request confirmed.") {
             repository.assignStaffToBooking(bookingId, staffId, notes)
+        }
+    }
+
+    fun requestCharge(bookingId: String) {
+        runAction(bookingId, "Payment requested. The customer can now pay by the selected method.") {
+            repository.requestCharge(bookingId)
+        }
+    }
+
+    fun markPaymentReceived(bookingId: String, reference: String) {
+        runAction(bookingId, "Payment marked as received.") {
+            repository.markPaymentReceived(bookingId, reference)
         }
     }
 
