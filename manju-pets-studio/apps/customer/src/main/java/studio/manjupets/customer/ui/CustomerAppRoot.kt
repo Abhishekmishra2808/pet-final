@@ -1,5 +1,11 @@
 package studio.manjupets.customer.ui
 
+import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.DrawerValue
 import android.net.Uri
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,6 +32,26 @@ fun CustomerAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route.orEmpty()
     val hideBar = route.startsWith("live-walk/") || route == "book" || route.startsWith("book?")
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
+    fun closeDrawerThen(action: () -> Unit) {
+        scope.launch { drawerState.close() }
+        action()
+    }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = drawerState.isOpen,
+        drawerContent = {
+            CustomerDrawerSheet(
+                displayName = profile.displayName,
+                onOpenRewards = { closeDrawerThen { navController.navigate("rewards") } },
+                onOpenSupport = { closeDrawerThen { navController.navigate("account") } },
+                onOpenAccount = { closeDrawerThen { navController.navigateTab("account") } },
+                onBook = { closeDrawerThen { navController.navigate("book") } },
+            )
+        },
+    ) {
     Scaffold(
         bottomBar = {
             if (!hideBar) {
@@ -67,6 +93,7 @@ fun CustomerAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
                     onOpenSupport = { navController.navigate("account") },
                     onOpenBooking = { bookingId -> navController.navigate("booking/$bookingId") },
                     onPayBooking = { bookingId -> navController.navigate("booking/$bookingId?pay=1") },
+                    onOpenMenu = { scope.launch { drawerState.open() } },
                 )
             }
             composable("services") {
@@ -142,6 +169,7 @@ fun CustomerAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
                 )
             }
         }
+    }
     }
 }
 

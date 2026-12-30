@@ -1,5 +1,7 @@
 package studio.manjupets.customer.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,7 +50,7 @@ fun CustomerRewardsScreen(
                     badge = "MANJU PETS STUDIO · REWARDS",
                     title = "$balance Loyalty Points",
                     subtitle = data.activeMembership?.let {
-                        "${it.planName} (${it.discountPercent}% member discount · expires ${it.expiresAtDate})"
+                        "${it.planName} (${it.discountPercent}% member discount · expires ${studio.manjupets.ui.formatDateFriendly(it.expiresAtDate)})"
                     } ?: "Explore monthly, quarterly, and yearly studio memberships.",
                 )
 
@@ -59,10 +61,15 @@ fun CustomerRewardsScreen(
                     }
                 } else {
                     data.plans.forEach { plan ->
+                        val current = data.activeMembership?.planName == plan.name
                         StudioCard {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(plan.name, style = MaterialTheme.typography.titleMedium)
-                                StudioStatusPill(plan.tier.name, highlighted = true)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            ) {
+                                Text(plan.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                if (current) StudioStatusPill("Your plan · active") else StudioStatusPill(plan.tier.name, highlighted = true)
                             }
                             Text(
                                 "${formatCurrencyMinorUnits(plan.priceMinorUnits, plan.currencyCode)} · ${plan.discountPercent}% off services",
@@ -144,10 +151,15 @@ fun CustomerPaymentsAndReviewsScreen(
                 current.value.forEach { pay ->
                     StudioCard {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Booking #${pay.bookingId.take(10)}", style = MaterialTheme.typography.titleSmall)
+                            Text("Booking ${studio.manjupets.ui.formatBookingRef(pay.bookingId)}", style = MaterialTheme.typography.titleSmall)
                             StudioStatusPill(pay.status.name, highlighted = true)
                         }
-                        Text(formatCurrencyMinorUnits(pay.amountMinorUnits, pay.currencyCode), color = Gold)
+                        Text(
+                            formatCurrencyMinorUnits(pay.amountMinorUnits, pay.currencyCode),
+                            color = studio.manjupets.ui.theme.Ink,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        )
                         Text("Order: ${pay.razorpayOrderId}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
                         if (pay.razorpayPaymentId.isNotBlank()) {
                             Text("Payment ID: ${pay.razorpayPaymentId} (${pay.method})", style = MaterialTheme.typography.bodySmall, color = InkSoft)
@@ -159,12 +171,12 @@ fun CustomerPaymentsAndReviewsScreen(
 
         SectionTitle("Share a Studio Review")
         StudioCard {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 (1..5).forEach { stars ->
                     FilterChip(
                         selected = rating == stars,
                         onClick = { rating = stars },
-                        label = { Text("$stars★") },
+                        label = { Text("$stars★", maxLines = 1, softWrap = false) },
                     )
                 }
             }

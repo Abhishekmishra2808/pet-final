@@ -1,5 +1,6 @@
 package studio.manjupets.admin.ui
 
+import studio.manjupets.ui.formatScheduleFriendly
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
@@ -75,7 +76,7 @@ fun AdminPeopleScreen(
                         OutlinedButton(onClick = viewModel::clearNotice) { Text("Dismiss") }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                     PeopleTab.entries.forEach { item ->
                         FilterChip(
                             selected = tab == item,
@@ -170,7 +171,7 @@ private fun StaffManagementSection(
                 FilterChip(
                     selected = inviteRole == role,
                     onClick = { inviteRole = role },
-                    label = { Text(role.name) },
+                    label = { Text(role.name, maxLines = 1, softWrap = false) },
                 )
             }
         }
@@ -195,7 +196,7 @@ private fun StaffManagementSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StaffJobRole.entries.forEach { role ->
-                    FilterChip(selected = editRole == role, onClick = { editRole = role }, label = { Text(role.name) })
+                    FilterChip(selected = editRole == role, onClick = { editRole = role }, label = { Text(role.name, maxLines = 1, softWrap = false) })
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -337,7 +338,7 @@ fun AdminCustomerDetailScreen(
                                 Text(booking.serviceName, style = MaterialTheme.typography.titleSmall)
                                 StudioStatusPill(booking.status.displayLabel())
                             }
-                            Text("${booking.scheduledDate} ${booking.scheduledStart} · ${booking.petName}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
+                            Text("${formatScheduleFriendly(booking.scheduledDate, booking.scheduledStart)} · ${booking.petName}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(formatCurrencyMinorUnits(booking.amountMinorUnits, booking.currencyCode), color = Gold)
                                 OutlinedButton(onClick = { onOpenBooking(booking.id) }) { Text("Open") }
@@ -380,7 +381,7 @@ fun AdminStaffAssignmentsScreen(
                             Text(item.serviceName, style = MaterialTheme.typography.titleMedium)
                             StudioStatusPill(item.assignmentStatus.name, highlighted = true)
                         }
-                        Text("${item.scheduledDate} ${item.scheduledStart} · Booking ${item.bookingStatus.displayLabel()}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
+                        Text("${formatScheduleFriendly(item.scheduledDate, item.scheduledStart)} · Booking ${item.bookingStatus.displayLabel()}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
                         Text("Pet: ${item.petName} (${item.breed}) · ${item.addressSummary}", style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = { onOpenBooking(item.bookingId) }) { Text("Open Booking") }
                     }
@@ -440,7 +441,8 @@ private fun WalkerApplicationsSection(
                             enabled = !busy,
                             modifier = Modifier.weight(1f),
                         ) { Text("Approve") }
-                        OutlinedButton(
+                        studio.manjupets.ui.StudioOutlinedButton(
+                            danger = true,
                             onClick = { onReject(application.uid, rejectNote.ifBlank { "Please update your details and apply again." }) },
                             enabled = !busy,
                             modifier = Modifier.weight(1f),

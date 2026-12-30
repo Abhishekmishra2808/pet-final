@@ -71,7 +71,7 @@ fun LiveWalkSummaryCard(
                 style = MaterialTheme.typography.titleMedium,
             )
             StudioStatusPill(
-                text = if (session.isLive) "LIVE GPS" else session.status.name,
+                text = if (session.isLive) "Live GPS" else session.status.name,
                 highlighted = session.isLive,
             )
         }

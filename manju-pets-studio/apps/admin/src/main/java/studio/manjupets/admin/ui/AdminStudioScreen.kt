@@ -1,5 +1,6 @@
 package studio.manjupets.admin.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -64,8 +65,12 @@ fun AdminStudioScreen(
         is AdminLoadState.Ready -> {
             val data = current.value
             StudioScrollScreen {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    StudioSectionHeader("Studio Configuration")
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { StudioSectionHeader("Studio Configuration") }
                     OutlinedButton(onClick = onSignOut) { Text("Sign Out") }
                 }
                 Text("Signed in as ${profile.email}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
@@ -85,7 +90,7 @@ fun AdminStudioScreen(
                         FilterChip(
                             selected = activeTab == tab,
                             onClick = { activeTab = tab },
-                            label = { Text(tab.label) },
+                            label = { Text(tab.label, maxLines = 1, softWrap = false) },
                         )
                     }
                 }
@@ -133,12 +138,21 @@ private fun SlotsSection(
 
     slots.forEach { slot ->
         StudioSurfaceCard {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${slot.date} · ${slot.startTime}-${slot.endTime}", style = MaterialTheme.typography.titleSmall)
-                StudioStatusPill(if (slot.active) "Open" else "Closed", highlighted = slot.active)
-            }
-            OutlinedButton(onClick = { onToggle(slot.id, !slot.active) }, enabled = !busy) {
-                Text(if (slot.active) "Close Slot" else "Reopen Slot")
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        studio.manjupets.ui.formatSlotFriendly(slot.date, slot.startTime, slot.endTime),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    StudioStatusPill(if (slot.active) "Open" else "Closed", highlighted = slot.active)
+                }
+                OutlinedButton(onClick = { onToggle(slot.id, !slot.active) }, enabled = !busy) {
+                    Text(if (slot.active) "Close" else "Reopen")
+                }
             }
         }
     }

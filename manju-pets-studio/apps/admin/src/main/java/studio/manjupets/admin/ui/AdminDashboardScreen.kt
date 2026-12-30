@@ -1,5 +1,10 @@
 package studio.manjupets.admin.ui
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,7 +59,12 @@ fun AdminDashboardScreen(
                         Button(onClick = onOpenBookings, modifier = Modifier.weight(1f)) {
                             Text("Review Bookings")
                         }
-                        OutlinedButton(onClick = viewModel::refresh, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = viewModel::refresh,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                        ) {
                             Text("Refresh")
                         }
                     }
@@ -124,18 +134,11 @@ fun AdminDashboardScreen(
                     StudioSurfaceCard {
                         metrics.dailyReports.forEachIndexed { index, report ->
                             if (index > 0) HorizontalDivider(color = CreamMuted)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(report.period, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "${report.totalBookings} total · ${report.completedBookings} done",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = InkSoft,
-                                )
-                            }
-                            Text(
-                                "Completed value: ${formatCurrencyMinorUnits(report.revenueMinorUnits, metrics.currencyCode)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Gold,
+                            ReportRow(
+                                period = studio.manjupets.ui.formatDateFriendly(report.period),
+                                totalBookings = report.totalBookings,
+                                completedBookings = report.completedBookings,
+                                value = formatCurrencyMinorUnits(report.revenueMinorUnits, metrics.currencyCode),
                             )
                         }
                     }
@@ -150,23 +153,42 @@ fun AdminDashboardScreen(
                     StudioSurfaceCard {
                         metrics.monthlyReports.forEachIndexed { index, report ->
                             if (index > 0) HorizontalDivider(color = CreamMuted)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(report.period, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "${report.totalBookings} bookings · ${report.completedBookings} completed",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = InkSoft,
-                                )
-                            }
-                            Text(
-                                formatCurrencyMinorUnits(report.revenueMinorUnits, metrics.currencyCode),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Gold,
+                            ReportRow(
+                                period = studio.manjupets.ui.formatMonthFriendly(report.period),
+                                totalBookings = report.totalBookings,
+                                completedBookings = report.completedBookings,
+                                value = formatCurrencyMinorUnits(report.revenueMinorUnits, metrics.currencyCode),
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReportRow(period: String, totalBookings: Int, completedBookings: Int, value: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(period, style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Text(
+                "${if (totalBookings == 1) "1 booking" else "$totalBookings bookings"} · $completedBookings completed",
+                style = MaterialTheme.typography.bodySmall,
+                color = InkSoft,
+            )
+        }
+        Text(
+            value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            color = studio.manjupets.ui.theme.Ink,
+        )
     }
 }
