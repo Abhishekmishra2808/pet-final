@@ -1,5 +1,6 @@
 package studio.manjupets.admin.ui
 
+import studio.manjupets.ui.formatScheduleFriendly
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -84,9 +85,9 @@ fun AdminBookingDetailScreen(
                 }
 
                 StudioDarkHeroCard(
-                    badge = "BOOKING #${booking.id}",
+                    badge = "BOOKING ${studio.manjupets.ui.formatBookingRef(booking.id)}",
                     title = booking.serviceName,
-                    subtitle = "${booking.scheduledDate} at ${booking.scheduledStart} · ${booking.status.displayLabel()}",
+                    subtitle = "${formatScheduleFriendly(booking.scheduledDate, booking.scheduledStart)} · ${booking.status.displayLabel()}",
                 ) {
                     Text(
                         formatCurrencyMinorUnits(booking.amountMinorUnits, booking.currencyCode),
@@ -101,7 +102,7 @@ fun AdminBookingDetailScreen(
                     if (booking.customerName.isNotBlank()) {
                         Text("Customer: ${booking.customerName}", style = MaterialTheme.typography.bodyMedium)
                     }
-                    Text("Pet: ${booking.petName} (${booking.petType}, ${booking.breed})", style = MaterialTheme.typography.bodyMedium)
+                    Text("Pet: ${booking.petName} (${studio.manjupets.ui.formatStatusLabel(booking.petType)}, ${booking.breed})", style = MaterialTheme.typography.bodyMedium)
                     if (booking.packageName.isNotBlank()) {
                         Text("Package: ${booking.packageName}", style = MaterialTheme.typography.bodyMedium)
                     }
@@ -113,7 +114,7 @@ fun AdminBookingDetailScreen(
                         Text("Special instructions: ${booking.specialInstructions}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
                     }
                     Text("Payment method: ${booking.paymentMethod.ifBlank { "Not selected" }}", style = MaterialTheme.typography.bodyMedium)
-                    Text("Payment status: ${booking.paymentStatus}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Payment status: ${studio.manjupets.ui.formatStatusLabel(booking.paymentStatus)}", style = MaterialTheme.typography.bodyMedium)
                     if (booking.paymentReference.isNotBlank()) {
                         Text("Payment reference: ${booking.paymentReference}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
                     }
@@ -148,7 +149,8 @@ fun AdminBookingDetailScreen(
                         ) {
                             Text(if (online) "Accept and send payment" else "Accept and confirm")
                         }
-                        OutlinedButton(
+                        studio.manjupets.ui.StudioOutlinedButton(
+                            danger = true,
                             onClick = { viewModel.reviewRequest(booking.id, false, statusReason, booking.paymentMethod) },
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
@@ -178,12 +180,26 @@ fun AdminBookingDetailScreen(
                             booking.status in setOf(BookingStatus.REQUESTED, BookingStatus.UNDER_REVIEW, BookingStatus.APPROVED) &&
                                 it in setOf(BookingStatus.REJECTED, BookingStatus.CONFIRMED, BookingStatus.APPROVED, BookingStatus.ASSIGNED)
                         }.forEach { target ->
-                            Button(
-                                onClick = { viewModel.transitionStatus(booking.id, target, statusReason) },
-                                enabled = !busy,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Move to ${target.displayLabel()}")
+                            if (target in setOf(BookingStatus.CANCELLED, BookingStatus.REJECTED, BookingStatus.REFUNDED)) {
+                                OutlinedButton(
+                                    onClick = { viewModel.transitionStatus(booking.id, target, statusReason) },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, studio.manjupets.ui.theme.Danger),
+                                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                                        contentColor = studio.manjupets.ui.theme.Danger,
+                                    ),
+                                ) {
+                                    Text("Move to ${target.displayLabel()}")
+                                }
+                            } else {
+                                Button(
+                                    onClick = { viewModel.transitionStatus(booking.id, target, statusReason) },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Move to ${target.displayLabel()}")
+                                }
                             }
                         }
                     }
@@ -205,7 +221,7 @@ fun AdminBookingDetailScreen(
                                 FilterChip(
                                     selected = selectedStaffId == staff.uid,
                                     onClick = { selectedStaffId = staff.uid },
-                                    label = { Text("${staff.displayName} (${staff.staffRole.name})") },
+                                    label = { Text("${staff.displayName} · ${studio.manjupets.ui.formatStatusLabel(staff.staffRole.name)}") },
                                 )
                             }
                             OutlinedTextField(
@@ -235,7 +251,7 @@ fun AdminBookingDetailScreen(
                                 FilterChip(
                                     selected = selectedSlotId == slot.id,
                                     onClick = { selectedSlotId = slot.id },
-                                    label = { Text("${slot.date} ${slot.startTime}-${slot.endTime}") },
+                                    label = { Text(studio.manjupets.ui.formatSlotFriendly(slot.date, slot.startTime, slot.endTime)) },
                                 )
                             }
                             OutlinedTextField(

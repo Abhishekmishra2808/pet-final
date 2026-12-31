@@ -1,5 +1,7 @@
 package studio.manjupets.admin.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,12 +76,12 @@ fun AdminCatalogueScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     CatalogueTab.entries.forEach { tab ->
                         FilterChip(
                             selected = activeTab == tab,
                             onClick = { activeTab = tab },
-                            label = { Text(tab.label) },
+                            label = { Text(tab.label, maxLines = 1, softWrap = false) },
                         )
                     }
                 }
@@ -134,13 +136,22 @@ private fun CategoriesEditor(
 
     categories.forEach { cat ->
         StudioSurfaceCard {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${cat.sortOrder}. ${cat.name}", style = MaterialTheme.typography.titleMedium)
-                StudioStatusPill(if (cat.active) "Active" else "Inactive", highlighted = cat.active)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                androidx.compose.foundation.layout.Column(
+                    Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("${cat.sortOrder}. ${cat.name}", style = MaterialTheme.typography.titleMedium)
+                    StudioStatusPill(if (cat.active) "Active" else "Inactive", highlighted = cat.active)
+                }
+                OutlinedButton(onClick = {
+                    editingId = cat.id; name = cat.name; sortOrder = cat.sortOrder.toString(); active = cat.active
+                }) { Text("Edit") }
             }
-            OutlinedButton(onClick = {
-                editingId = cat.id; name = cat.name; sortOrder = cat.sortOrder.toString(); active = cat.active
-            }) { Text("Edit") }
         }
     }
 }
@@ -170,12 +181,12 @@ private fun ServicesEditor(
             Text("Create at least one category in the Categories tab first.", color = InkSoft)
         } else {
             Text("Category", style = MaterialTheme.typography.labelMedium, color = InkSoft)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 categories.take(6).forEach { cat ->
                     FilterChip(
                         selected = categoryId == cat.id,
                         onClick = { categoryId = cat.id },
-                        label = { Text(cat.name) },
+                        label = { Text(cat.name, maxLines = 1, softWrap = false) },
                     )
                 }
             }
@@ -188,7 +199,7 @@ private fun ServicesEditor(
         }
         OutlinedTextField(value = currency, onValueChange = { currency = it }, label = { Text("Currency (3 letters, e.g. INR)") }, modifier = Modifier.fillMaxWidth())
         Text("Eligible pet types", style = MaterialTheme.typography.labelMedium, color = InkSoft)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
             PetType.entries.forEach { pt ->
                 val picked = pt.name in selectedPetTypes
                 FilterChip(
@@ -196,7 +207,7 @@ private fun ServicesEditor(
                     onClick = {
                         selectedPetTypes = if (picked) selectedPetTypes - pt.name else selectedPetTypes + pt.name
                     },
-                    label = { Text(pt.name) },
+                    label = { Text(pt.name, maxLines = 1, softWrap = false) },
                 )
             }
         }
@@ -297,7 +308,7 @@ private fun PackagesEditor(
                 FilterChip(
                     selected = picked,
                     onClick = { includedIds = if (picked) includedIds - svc.id else includedIds + svc.id },
-                    label = { Text(svc.name) },
+                    label = { Text(svc.name, maxLines = 1, softWrap = false) },
                 )
             }
         }
@@ -363,7 +374,7 @@ private fun AddonsEditor(
                 FilterChip(
                     selected = picked,
                     onClick = { serviceIds = if (picked) serviceIds - svc.id else serviceIds + svc.id },
-                    label = { Text(svc.name) },
+                    label = { Text(svc.name, maxLines = 1, softWrap = false) },
                 )
             }
         }

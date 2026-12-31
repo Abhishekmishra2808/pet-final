@@ -1,5 +1,6 @@
 package studio.manjupets.staff.ui
 
+import studio.manjupets.ui.formatScheduleFriendly
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -106,7 +107,7 @@ fun StaffDashboardScreen(
                         FilterChip(
                             selected = filter == item,
                             onClick = { filter = item },
-                            label = { Text(item.label) },
+                            label = { Text(item.label, maxLines = 1, softWrap = false) },
                         )
                     }
                 }
@@ -237,13 +238,13 @@ fun StaffJobDetailScreen(
                 CaptainHero(
                     eyebrow = job.assignmentStatus.name,
                     title = job.serviceName,
-                    subtitle = "${job.scheduledDate} at ${job.scheduledStart} · ${job.bookingStatus.displayLabel()}",
+                    subtitle = "${formatScheduleFriendly(job.scheduledDate, job.scheduledStart)} · ${job.bookingStatus.displayLabel()}",
                 )
 
                 CaptainCard {
                     Text("Visit details", style = MaterialTheme.typography.titleMedium)
                     Text("Customer: ${job.customerName.ifBlank { "Customer" }}", style = MaterialTheme.typography.bodyMedium)
-                    Text("Pet: ${job.petName} (${job.petType}, ${job.breed})", style = MaterialTheme.typography.bodyMedium)
+                    Text("Pet: ${job.petName} (${studio.manjupets.ui.formatStatusLabel(job.petType)}, ${job.breed})", style = MaterialTheme.typography.bodyMedium)
                     Text("Location: ${job.addressSummary}", style = MaterialTheme.typography.bodyMedium)
                     if (job.specialInstructions.isNotBlank()) {
                         Text("Customer instructions: ${job.specialInstructions}", style = MaterialTheme.typography.bodySmall, color = InkSoft)
@@ -273,6 +274,7 @@ fun StaffJobDetailScreen(
                                 text = "Reject",
                                 onClick = { viewModel.respond(staffUid, job.bookingId, AssignmentStatus.REJECTED, responseNote) },
                                 enabled = !busy,
+                                danger = true,
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -598,7 +600,7 @@ private fun StaffJobCard(job: BookingAssignment, onOpen: () -> Unit) {
             Text(job.serviceName, style = MaterialTheme.typography.titleMedium)
             StudioStatusPill(job.assignmentStatus.name, highlighted = job.assignmentStatus == AssignmentStatus.PENDING)
         }
-        Text("${job.scheduledDate}  ·  ${job.scheduledStart}", style = MaterialTheme.typography.titleSmall, color = Gold)
+        Text(formatScheduleFriendly(job.scheduledDate, job.scheduledStart), style = MaterialTheme.typography.titleSmall, color = Gold)
         Text("${job.petName}  ·  ${job.breed}", style = MaterialTheme.typography.bodyMedium)
         Text(job.addressSummary, style = MaterialTheme.typography.bodySmall, color = InkSoft)
         CaptainPrimaryButton(text = "Open job", onClick = onOpen)

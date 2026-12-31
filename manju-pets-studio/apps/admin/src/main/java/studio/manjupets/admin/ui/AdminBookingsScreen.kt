@@ -1,5 +1,14 @@
 package studio.manjupets.admin.ui
 
+import studio.manjupets.ui.theme.Ink
+import studio.manjupets.ui.theme.Hairline
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.HorizontalDivider
+import studio.manjupets.ui.formatScheduleFriendly
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -28,7 +37,6 @@ import studio.manjupets.ui.StudioStateMessage
 import studio.manjupets.ui.StudioStatusPill
 import studio.manjupets.ui.StudioSurfaceCard
 import studio.manjupets.ui.formatCurrencyMinorUnits
-import studio.manjupets.ui.theme.Gold
 import studio.manjupets.ui.theme.InkSoft
 
 @Composable
@@ -59,7 +67,7 @@ fun AdminBookingsScreen(
                         FilterChip(
                             selected = filter == item,
                             onClick = { filter = item },
-                            label = { Text(item.label) },
+                            label = { Text(item.label, maxLines = 1, softWrap = false) },
                         )
                     }
                 }
@@ -82,28 +90,38 @@ fun AdminBookingsScreen(
                                 )
                             }
                             Text(
-                                "Booking #${booking.id.take(10)} · ${booking.scheduledDate} at ${booking.scheduledStart}",
+                                "${formatScheduleFriendly(booking.scheduledDate, booking.scheduledStart)} · #${booking.id.take(8).uppercase()}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = InkSoft,
                             )
                             Text(
-                                "Pet: ${booking.petName} (${booking.petType}, ${booking.breed})",
+                                "Pet: ${booking.petName} (${studio.manjupets.ui.formatStatusLabel(booking.petType)}, ${booking.breed})",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             if (booking.assignedStaffName.isNotBlank()) {
                                 Text(
-                                    "Assigned staff: ${booking.assignedStaffName}",
+                                    "Staff: ${booking.assignedStaffName}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Gold,
+                                    color = InkSoft,
                                 )
                             }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            HorizontalDivider(Modifier.padding(top = 4.dp), color = Hairline)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Text(
                                     formatCurrencyMinorUnits(booking.amountMinorUnits, booking.currencyCode),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = Gold,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Ink,
                                 )
-                                Button(onClick = { onOpenBooking(booking.id) }) {
+                                Button(
+                                    onClick = { onOpenBooking(booking.id) },
+                                    modifier = Modifier.height(40.dp),
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                ) {
                                     Text("Manage")
                                 }
                             }

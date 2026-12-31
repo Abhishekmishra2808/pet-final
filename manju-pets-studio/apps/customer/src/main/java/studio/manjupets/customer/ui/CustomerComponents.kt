@@ -1,5 +1,7 @@
 package studio.manjupets.customer.ui
 
+import studio.manjupets.ui.studioCardBorder
+import studio.manjupets.ui.StudioCardShape
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -39,10 +41,10 @@ import studio.manjupets.ui.theme.Ink
 fun StudioCard(modifier: Modifier = Modifier.fillMaxWidth(), content: @Composable () -> Unit) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = StudioCardShape,
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = BorderStroke(1.dp, CreamMuted),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = studioCardBorder(),
         content = { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { content() } },
     )
 }

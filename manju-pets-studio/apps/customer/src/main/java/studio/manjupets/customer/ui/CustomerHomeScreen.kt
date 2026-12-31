@@ -5,6 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import studio.manjupets.ui.studioCardOutline
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -91,92 +94,53 @@ fun HomeScreen(
     onOpenSupport: () -> Unit,
     onOpenBooking: (String) -> Unit = {},
     onPayBooking: (String) -> Unit = onOpenBooking,
+    onOpenMenu: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val duePayments by viewModel.duePayments.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
     LaunchedEffect(profile.uid) { viewModel.refresh(profile.uid) }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = CardWhite) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Image(
-                        painter = painterResource(R.drawable.img_welcome),
-                        contentDescription = "Manju Pets",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp)
-                            .clip(RoundedCornerShape(18.dp)),
-                        contentScale = ContentScale.Crop,
-                    )
-                    Text("Manju Pets Studio", style = MaterialTheme.typography.titleLarge, color = Ink)
-                    Text(profile.displayName, color = InkSoft)
-                    Spacer(Modifier.height(8.dp))
-                    DrawerRow("Refer & Earn") {
-                        scope.launch { drawerState.close() }
-                        onOpenRewards()
-                    }
-                    DrawerRow("Support") {
-                        scope.launch { drawerState.close() }
-                        onOpenSupport()
-                    }
-                    DrawerRow("My Profile") {
-                        scope.launch { drawerState.close() }
-                        onOpenAccount()
-                    }
-                    DrawerRow("Book a service") {
-                        scope.launch { drawerState.close() }
-                        onBook()
-                    }
-                }
-            }
-        },
-    ) {
-        when (val current = state) {
-            LoadState.Loading -> LoadingBlock()
-            is LoadState.Failed -> StateMessage("Home could not load", current.message) { viewModel.refresh(profile.uid) }
-            is LoadState.Empty -> HomeReady(
-                profile = profile,
-                query = query,
-                onQuery = { query = it },
-                feed = HomeFeed(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), null),
-                emptyMessage = current.message,
-                onMenu = { scope.launch { drawerState.open() } },
-                onSearch = onSearch,
-                onBook = onBook,
-                onOpenService = onOpenService,
-                onOpenCategory = onOpenCategory,
-                onOpenAccount = onOpenAccount,
-                onOpenRewards = onOpenRewards,
-                onOpenBooking = onOpenBooking,
-                onPayBooking = onPayBooking,
-                duePayments = duePayments,
-                onRefresh = { viewModel.refresh(profile.uid) },
-            )
-            is LoadState.Ready -> HomeReady(
-                profile = profile,
-                query = query,
-                onQuery = { query = it },
-                feed = current.value,
-                emptyMessage = null,
-                onMenu = { scope.launch { drawerState.open() } },
-                onSearch = onSearch,
-                onBook = onBook,
-                onOpenService = onOpenService,
-                onOpenCategory = onOpenCategory,
-                onOpenAccount = onOpenAccount,
-                onOpenRewards = onOpenRewards,
-                onOpenBooking = onOpenBooking,
-                onPayBooking = onPayBooking,
-                duePayments = duePayments,
-                onRefresh = { viewModel.refresh(profile.uid) },
-            )
-        }
+    when (val current = state) {
+        LoadState.Loading -> LoadingBlock()
+        is LoadState.Failed -> StateMessage("Home could not load", current.message) { viewModel.refresh(profile.uid) }
+        is LoadState.Empty -> HomeReady(
+            profile = profile,
+            query = query,
+            onQuery = { query = it },
+            feed = HomeFeed(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), null),
+            emptyMessage = current.message,
+            onMenu = onOpenMenu,
+            onSearch = onSearch,
+            onBook = onBook,
+            onOpenService = onOpenService,
+            onOpenCategory = onOpenCategory,
+            onOpenAccount = onOpenAccount,
+            onOpenRewards = onOpenRewards,
+            onOpenBooking = onOpenBooking,
+            onPayBooking = onPayBooking,
+            duePayments = duePayments,
+            onRefresh = { viewModel.refresh(profile.uid) },
+        )
+        is LoadState.Ready -> HomeReady(
+            profile = profile,
+            query = query,
+            onQuery = { query = it },
+            feed = current.value,
+            emptyMessage = null,
+            onMenu = onOpenMenu,
+            onSearch = onSearch,
+            onBook = onBook,
+            onOpenService = onOpenService,
+            onOpenCategory = onOpenCategory,
+            onOpenAccount = onOpenAccount,
+            onOpenRewards = onOpenRewards,
+            onOpenBooking = onOpenBooking,
+            onPayBooking = onPayBooking,
+            duePayments = duePayments,
+            onRefresh = { viewModel.refresh(profile.uid) },
+        )
     }
 }
 
@@ -210,7 +174,7 @@ private fun HomeReady(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF7F7F8))
+            .background(studio.manjupets.ui.theme.OffWhite)
             .verticalScroll(rememberScrollState())
             .padding(bottom = 28.dp),
     ) {
@@ -227,8 +191,8 @@ private fun HomeReady(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = CardWhite,
                 unfocusedContainerColor = CardWhite,
-                focusedBorderColor = OrangeSoft,
-                unfocusedBorderColor = Color(0xFFE8EAED),
+                focusedBorderColor = Orange,
+                unfocusedBorderColor = studio.manjupets.ui.theme.CardBorder,
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -243,23 +207,33 @@ private fun HomeReady(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp)
+                        .studioCardOutline()
                         .clickable { onOpenBooking(booking.id) },
-                    shape = RoundedCornerShape(20.dp),
-                    color = Orange,
+                    shape = RoundedCornerShape(14.dp),
+                    color = CardWhite,
                 ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Payment due", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                        Text(booking.serviceName, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            "${formatMinorUnits(booking.amountMinorUnits, booking.currencyCode)} · ${booking.paymentMethod.ifBlank { "UPI" }}",
-                            color = Color.White,
-                        )
-                        Text("Your booking is confirmed. Tap to pay.", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
-                        Button(
-                            onClick = { onPayBooking(booking.id) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Orange),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Pay now") }
+                    Row(Modifier.height(IntrinsicSize.Min)) {
+                        Box(Modifier.width(5.dp).fillMaxHeight().background(Orange))
+                        Row(
+                            Modifier.padding(14.dp).weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("PAYMENT DUE", color = Orange, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Text(booking.serviceName, color = Ink, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${formatMinorUnits(booking.amountMinorUnits, booking.currencyCode)} · ${booking.paymentMethod.ifBlank { "UPI" }}",
+                                    color = InkSoft,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            Button(
+                                onClick = { onPayBooking(booking.id) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                            ) { Text("Pay now", fontWeight = FontWeight.Bold) }
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -270,7 +244,8 @@ private fun HomeReady(
         Spacer(Modifier.height(18.dp))
         Text(
             "At-Home Services",
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.ExtraBold,
             color = Ink,
             modifier = Modifier.padding(horizontal = 20.dp),
         )
@@ -312,6 +287,7 @@ private fun HomeReady(
                             .width(168.dp)
                             .clip(RoundedCornerShape(18.dp))
                             .background(CardWhite)
+                            .studioCardOutline(RoundedCornerShape(18.dp))
                             .clickable { onOpenService(service.id) },
                     ) {
                         Image(
@@ -351,6 +327,7 @@ private fun HomeReady(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
                         .background(CardWhite)
+                        .studioCardOutline(RoundedCornerShape(18.dp))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -373,6 +350,7 @@ private fun HomeReady(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(CardWhite)
+                    .studioCardOutline(RoundedCornerShape(18.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -509,7 +487,7 @@ private fun MembershipBanner(onJoin: () -> Unit) {
 
 @Composable
 private fun CategoryGrid(categories: List<ServiceCategory>, onOpenCategory: (String) -> Unit) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         categories.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { category ->
@@ -532,6 +510,7 @@ private fun CategoryTile(category: ServiceCategory, badge: String, modifier: Mod
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
             .background(CardWhite)
+            .studioCardOutline(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -581,6 +560,7 @@ private fun PhotoOfferCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(CardWhite)
+            .studioCardOutline(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -633,5 +613,36 @@ private fun DrawerRow(label: String, onClick: () -> Unit) {
     ) {
         Icon(Icons.Filled.Pets, contentDescription = null, tint = Orange)
         Text(label, style = MaterialTheme.typography.titleSmall, color = Ink)
+    }
+}
+
+/** Side menu for the customer app; hosted at the app root so it covers the bottom navigation. */
+@Composable
+fun CustomerDrawerSheet(
+    displayName: String,
+    onOpenRewards: () -> Unit,
+    onOpenSupport: () -> Unit,
+    onOpenAccount: () -> Unit,
+    onBook: () -> Unit,
+) {
+    ModalDrawerSheet(drawerContainerColor = CardWhite) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Image(
+                painter = painterResource(R.drawable.img_welcome),
+                contentDescription = "Manju Pets",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(120.dp)
+                    .clip(RoundedCornerShape(18.dp)),
+                contentScale = ContentScale.Crop,
+            )
+            Text("Manju Pets Studio", style = MaterialTheme.typography.titleLarge, color = Ink)
+            Text(displayName, color = InkSoft)
+            Spacer(Modifier.height(8.dp))
+            DrawerRow("Refer & Earn", onOpenRewards)
+            DrawerRow("Support", onOpenSupport)
+            DrawerRow("My Profile", onOpenAccount)
+            DrawerRow("Book a service", onBook)
+        }
     }
 }

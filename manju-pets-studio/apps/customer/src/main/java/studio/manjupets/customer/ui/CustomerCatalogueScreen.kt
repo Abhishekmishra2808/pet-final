@@ -1,5 +1,6 @@
 package studio.manjupets.customer.ui
 
+import studio.manjupets.ui.studioCardOutline
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -122,8 +123,22 @@ fun CatalogueScreen(
                         color = InkSoft,
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    addons.forEach { addon ->
-                        CatalogueAddonRow(addon)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(CardWhite)
+                            .studioCardOutline(RoundedCornerShape(18.dp)),
+                    ) {
+                        addons.forEachIndexed { index, addon ->
+                            if (index > 0) {
+                                androidx.compose.material3.HorizontalDivider(
+                                    color = studio.manjupets.ui.theme.Hairline,
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                )
+                            }
+                            CatalogueAddonRow(addon)
+                        }
                     }
                 }
             }
@@ -140,6 +155,7 @@ private fun CatalogueServiceRow(service: CatalogueService, onClick: () -> Unit) 
             .studioPressScale(interactionSource)
             .clip(RoundedCornerShape(18.dp))
             .background(CardWhite)
+            .studioCardOutline(RoundedCornerShape(18.dp))
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -192,6 +208,7 @@ private fun CataloguePackageRow(pack: ServicePackageOffer) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(CardWhite)
+            .studioCardOutline(RoundedCornerShape(18.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -210,13 +227,14 @@ private fun CatalogueAddonRow(addon: ServiceAddonOffer) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(OrangeSoft)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(addon.name, modifier = Modifier.weight(1f), color = Ink, style = MaterialTheme.typography.titleSmall)
-        Text(formatMinorUnits(addon.priceMinorUnits, addon.currencyCode), color = Orange, fontWeight = FontWeight.SemiBold)
+        Text(addon.name, modifier = Modifier.weight(1f), color = Ink, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            "+ ${formatMinorUnits(addon.priceMinorUnits, addon.currencyCode)}",
+            color = Ink,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
-    Spacer(Modifier.height(2.dp))
 }

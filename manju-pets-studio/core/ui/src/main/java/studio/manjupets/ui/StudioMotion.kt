@@ -1,5 +1,6 @@
 package studio.manjupets.ui
 
+import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -65,6 +66,7 @@ fun StudioOutlinedButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    danger: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -73,6 +75,16 @@ fun StudioOutlinedButton(
         modifier = modifier.studioPressScale(interactionSource),
         enabled = enabled,
         interactionSource = interactionSource,
+        border = if (danger && enabled) {
+            androidx.compose.foundation.BorderStroke(1.dp, studio.manjupets.ui.theme.Danger)
+        } else {
+            androidx.compose.material3.ButtonDefaults.outlinedButtonBorder(enabled)
+        },
+        colors = if (danger) {
+            androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = studio.manjupets.ui.theme.Danger)
+        } else {
+            androidx.compose.material3.ButtonDefaults.outlinedButtonColors()
+        },
         content = content,
     )
 }

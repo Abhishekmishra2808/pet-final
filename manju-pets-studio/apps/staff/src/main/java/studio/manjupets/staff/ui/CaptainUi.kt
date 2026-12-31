@@ -1,5 +1,7 @@
 package studio.manjupets.staff.ui
 
+import studio.manjupets.ui.studioCardBorder
+import studio.manjupets.ui.StudioCardShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -104,10 +106,9 @@ fun CaptainCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = StudioCardShape,
         color = CardWhite,
-        shadowElevation = 8.dp,
-        tonalElevation = 0.dp,
+        border = studioCardBorder(),
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -171,8 +172,8 @@ fun CaptainChoiceRow(
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
-        color = if (selected) OrangeSoft else Color(0xFFF4F6F8),
-        border = BorderStroke(1.dp, if (selected) Orange else Color.Transparent),
+        color = if (selected) OrangeSoft else CardWhite,
+        border = studioCardBorder(selected),
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
@@ -217,10 +218,12 @@ fun CaptainSecondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    danger: Boolean = false,
 ) {
     StudioOutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        danger = danger,
         modifier = modifier.fillMaxWidth().height(50.dp),
     ) { Text(text) }
 }
@@ -234,9 +237,9 @@ fun CaptainMetric(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = StudioCardShape,
         color = if (accent) Navy else CardWhite,
-        shadowElevation = 4.dp,
+        border = if (accent) null else studioCardBorder(),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(label, style = MaterialTheme.typography.labelMedium, color = if (accent) Color.White.copy(alpha = 0.75f) else InkSoft)

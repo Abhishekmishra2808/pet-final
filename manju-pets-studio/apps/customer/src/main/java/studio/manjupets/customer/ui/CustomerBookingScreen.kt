@@ -2,6 +2,10 @@
 
 package studio.manjupets.customer.ui
 
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.foundation.border
+import androidx.compose.material3.HorizontalDivider
+import studio.manjupets.ui.studioCardBorder
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -50,7 +54,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TimePickerDialog
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -316,7 +319,7 @@ private fun BookingFlowContent(
                 BookingStep.PET -> "Choose who this visit is for"
                 BookingStep.SERVICE -> "Packages and add-ons are optional"
                 BookingStep.DATETIME -> "Pick a date, then a time"
-                BookingStep.REVIEW -> "First walk free · pay after"
+                BookingStep.REVIEW -> "Pay after confirmation"
             },
             primary = when {
                 state.submitting -> "Submitting…"
@@ -570,7 +573,7 @@ private fun DateTimeStep(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
         color = CardWhite,
-        border = BorderStroke(1.dp, CreamMuted),
+        border = studioCardBorder(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -610,7 +613,7 @@ private fun DateTimeStep(
                     .clickable(onClick = onOpenClock),
                 shape = RoundedCornerShape(18.dp),
                 color = if (selectedTime.isBlank()) OffWhite else OrangeSoft,
-                border = BorderStroke(1.dp, if (selectedTime.isBlank()) CreamMuted else Orange),
+                border = studioCardBorder(selected = selectedTime.isNotBlank()),
             ) {
                 Row(
                     Modifier.padding(16.dp),
@@ -708,7 +711,7 @@ private fun ReviewStep(
                     .clickable { onPayment(method) },
                 shape = RoundedCornerShape(16.dp),
                 color = if (selected) OrangeSoft else CardWhite,
-                border = BorderStroke(1.dp, if (selected) Orange else CreamMuted),
+                border = studioCardBorder(selected),
             ) {
                 Text(
                     method.displayLabel(),
@@ -730,7 +733,9 @@ private fun BookingFooter(
     enabled: Boolean,
     onPrimary: () -> Unit,
 ) {
-    Surface(color = CardWhite, shadowElevation = 8.dp) {
+    Surface(color = CardWhite) {
+        Column {
+        HorizontalDivider(color = studio.manjupets.ui.theme.CardBorder)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -750,6 +755,7 @@ private fun BookingFooter(
             ) {
                 Text(primary)
             }
+        }
         }
     }
 }
@@ -802,65 +808,74 @@ private fun BookingClockDialog(
         initialMinute = initial.minute,
         is24Hour = false,
     )
-    TimePickerDialog(
+    // Plain Dialog + Surface: the M3 TimePickerDialog wrapper rendered a grey container
+    // on this Material version even with containerColor set.
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Choose a time") },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onConfirm(LocalTime.of(timePickerState.hour, timePickerState.minute).format(DateTimeFormatter.ofPattern("HH:mm")))
-                },
-            ) { Text("OK") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        TimePicker(state = timePickerState)
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = CardWhite,
+            tonalElevation = 0.dp,
+            modifier = Modifier.padding(horizontal = 24.dp),
+        ) {
+            Column(
+                Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    "Choose a time",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Ink,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                )
+                TimePicker(
+                    state = timePickerState,
+                    colors = androidx.compose.material3.TimePickerDefaults.colors(
+                        containerColor = CardWhite,
+                        clockDialColor = OffWhite,
+                        timeSelectorUnselectedContainerColor = OffWhite,
+                        periodSelectorUnselectedContainerColor = CardWhite,
+                    ),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    TextButton(
+                        onClick = {
+                            onConfirm(LocalTime.of(timePickerState.hour, timePickerState.minute).format(DateTimeFormatter.ofPattern("HH:mm")))
+                        },
+                    ) { Text("OK") }
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun FirstWalkFreeBanner() {
-    val transition = rememberInfiniteTransition(label = "first-walk-free")
-    val shimmer by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart),
-        label = "shimmer",
-    )
-    val pulse by transition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.04f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse),
-        label = "pulse",
-    )
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFFFF7A1A), Color(0xFFFFB347), Color(0xFFFF7A1A)),
-                    start = Offset(shimmer * 800f, 0f),
-                    end = Offset(shimmer * 800f + 400f, 220f),
-                ),
-            )
-            .padding(18.dp),
+            .clip(RoundedCornerShape(16.dp))
+            .background(OrangeSoft)
+            .border(1.dp, Orange.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.Outlined.Info, contentDescription = null, tint = Orange, modifier = Modifier.size(22.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                "PAY AFTER CONFIRMATION",
-                color = Color.White,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Black,
-                modifier = Modifier.graphicsLayer {
-                    scaleX = pulse
-                    scaleY = pulse
-                },
+                "Pay after confirmation",
+                color = Ink,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
             )
             Text(
                 "Send your request first. Payment appears on Home and in Bookings after confirmation.",
-                color = Color.White,
-                style = MaterialTheme.typography.bodyMedium,
+                color = InkSoft,
+                style = MaterialTheme.typography.bodySmall,
             )
         }
     }
@@ -908,7 +923,7 @@ private fun SelectableCard(selected: Boolean, onClick: () -> Unit, content: @Com
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
         color = if (selected) OrangeSoft else CardWhite,
-        border = BorderStroke(1.dp, if (selected) Orange else CreamMuted),
+        border = studioCardBorder(selected),
     ) {
         Row(
             Modifier.padding(16.dp),
@@ -920,7 +935,8 @@ private fun SelectableCard(selected: Boolean, onClick: () -> Unit, content: @Com
                 Modifier
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(if (selected) Orange else CreamMuted),
+                    .background(if (selected) Orange else CardWhite)
+                    .border(1.5.dp, if (selected) Orange else studio.manjupets.ui.theme.BorderGray, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 if (selected) {

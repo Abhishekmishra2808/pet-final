@@ -1,5 +1,6 @@
 package studio.manjupets.ui
 
+import studio.manjupets.ui.theme.CardBorder
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -29,14 +30,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import studio.manjupets.ui.theme.Cream
-import studio.manjupets.ui.theme.CreamMuted
+import studio.manjupets.ui.theme.Danger
+import studio.manjupets.ui.theme.DangerSoft
 import studio.manjupets.ui.theme.Gold
 import studio.manjupets.ui.theme.Ink
 import studio.manjupets.ui.theme.InkSoft
+import studio.manjupets.ui.theme.Navy
+import studio.manjupets.ui.theme.NavySoft
+import studio.manjupets.ui.theme.OrangeDeep
+import studio.manjupets.ui.theme.OrangeSoft
+import studio.manjupets.ui.theme.SoftGray
+import studio.manjupets.ui.theme.Success
+import studio.manjupets.ui.theme.SuccessSoft
+import studio.manjupets.ui.theme.WarningSoft
 
 @Composable
 fun StudioScrollScreen(
@@ -69,14 +80,14 @@ fun StudioSurfaceCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = StudioCardShape,
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = BorderStroke(1.dp, CreamMuted),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = studioCardBorder(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             content = content,
         )
     }
@@ -92,20 +103,23 @@ fun StudioDarkHeroCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = Gold),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Navy),
     ) {
         Column(
             modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (!badge.isNullOrBlank()) {
-                Text(
-                    text = badge.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.86f),
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Surface(shape = RoundedCornerShape(999.dp), color = Gold) {
+                    Text(
+                        text = badge.uppercase(),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
             Text(
                 text = title,
@@ -116,7 +130,7 @@ fun StudioDarkHeroCard(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.9f),
+                color = Color.White.copy(alpha = 0.82f),
             )
             if (content != null) {
                 Spacer(Modifier.height(6.dp))
@@ -135,9 +149,10 @@ fun StudioMetricTile(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = if (accent) Gold else Color.White),
-        border = if (accent) null else BorderStroke(1.dp, CreamMuted),
+        shape = StudioCardShape,
+        colors = CardDefaults.cardColors(containerColor = if (accent) OrangeSoft else Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = if (accent) BorderStroke(1.dp, Gold.copy(alpha = 0.45f)) else studioCardBorder(),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -146,12 +161,12 @@ fun StudioMetricTile(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (accent) Color.White.copy(alpha = 0.86f) else InkSoft,
+                color = InkSoft,
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleLarge,
-                color = if (accent) Color.White else Ink,
+                color = if (accent) OrangeDeep else Ink,
                 fontWeight = FontWeight.Bold,
             )
         }
@@ -163,17 +178,31 @@ fun StudioStatusPill(
     text: String,
     highlighted: Boolean = false,
 ) {
+    val tone = statusTone(text, highlighted)
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = if (highlighted) Gold.copy(alpha = 0.22f) else CreamMuted,
+        color = tone.first,
     ) {
         Text(
-            text = text,
+            text = formatStatusLabel(text),
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelSmall,
-            color = Ink,
-            fontWeight = FontWeight.Medium,
+            color = tone.second,
+            fontWeight = FontWeight.SemiBold,
         )
+    }
+}
+
+/** Background and text colours for a status label, matched on common booking and payment words. */
+fun statusTone(text: String, highlighted: Boolean = false): Pair<Color, Color> {
+    val t = text.lowercase()
+    return when {
+        listOf("cancel", "reject", "fail", "unpaid", "overdue", "disabled").any { it in t } -> DangerSoft to Danger
+        listOf("complete", "paid", "done", "active", "approved", "confirmed", "success", "captured", "accepted").any { it in t } -> SuccessSoft to Success
+        listOf("progress", "live", "assigned", "ongoing").any { it in t } -> NavySoft to Navy
+        listOf("pending", "request", "review", "new", "waiting").any { it in t } -> WarningSoft to Color(0xFF9A5B00)
+        highlighted -> OrangeSoft to OrangeDeep
+        else -> SoftGray to Ink
     }
 }
 
@@ -187,7 +216,8 @@ fun StudioSectionHeader(title: String, trailing: String? = null) {
             text = title,
             style = MaterialTheme.typography.titleMedium,
             color = Ink,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f, fill = false),
         )
         if (!trailing.isNullOrBlank()) {
             Text(
@@ -226,8 +256,73 @@ fun StudioStateMessage(
 fun formatCurrencyMinorUnits(amountMinorUnits: Long, currencyCode: String): String {
     val sign = if (amountMinorUnits < 0) "-" else ""
     val abs = kotlin.math.abs(amountMinorUnits)
-    val major = abs / 100
-    val minor = (abs % 100).toString().padStart(2, '0')
-    val currency = currencyCode.trim().ifEmpty { "INR" }
-    return "$sign$currency $major.$minor"
+    val minor = abs % 100
+    val currency = currencyCode.trim().uppercase().ifEmpty { "INR" }
+    val isRupee = currency == "INR"
+    val major = if (isRupee) groupIndian(abs / 100) else (abs / 100).toString()
+    val fraction = if (minor == 0L) "" else "." + minor.toString().padStart(2, '0')
+    return if (isRupee) "$sign\u20B9$major$fraction" else "$sign$currency $major$fraction"
 }
+
+/** 1234567 -> "12,34,567" (Indian lakh/crore grouping). */
+private fun groupIndian(value: Long): String {
+    val digits = value.toString()
+    if (digits.length <= 3) return digits
+    val head = digits.dropLast(3)
+    val tail = digits.takeLast(3)
+    return head.reversed().chunked(2).joinToString(",").reversed() + "," + tail
+}
+
+/** Shared card look: white, 14dp corners, one crisp 1dp edge and no blurred shadow. */
+val StudioCardShape = RoundedCornerShape(14.dp)
+
+fun studioCardBorder(selected: Boolean = false): BorderStroke =
+    BorderStroke(1.dp, if (selected) Gold else CardBorder)
+
+fun Modifier.studioCardOutline(shape: Shape = StudioCardShape): Modifier =
+    this.border(1.dp, CardBorder, shape)
+
+/** "2027-01-01" + "11:00" -> "Fri, 1 Jan · 11:00 AM"; falls back to the raw text if either part is unparseable. */
+fun formatScheduleFriendly(isoDate: String, startTime: String): String {
+    val date = runCatching { java.time.LocalDate.parse(isoDate.trim()) }.getOrNull()
+    val time = runCatching { java.time.LocalTime.parse(startTime.trim()) }.getOrNull()
+    val datePart = date?.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM", java.util.Locale.ENGLISH)) ?: isoDate.trim()
+    val timePart = time?.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH)) ?: startTime.trim()
+    return listOf(datePart, timePart).filter { it.isNotBlank() }.joinToString(" · ")
+}
+
+private val englishLocale = java.util.Locale.ENGLISH
+
+/** "2027-01-01" -> "Fri, 1 Jan 2027"; raw text if unparseable. */
+fun formatDateFriendly(isoDate: String): String =
+    runCatching { java.time.LocalDate.parse(isoDate.trim()) }.getOrNull()
+        ?.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM yyyy", englishLocale))
+        ?: isoDate.trim()
+
+/** "2027-01" -> "Jan 2027"; raw text if unparseable. */
+fun formatMonthFriendly(isoMonth: String): String =
+    runCatching { java.time.YearMonth.parse(isoMonth.trim()) }.getOrNull()
+        ?.format(java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", englishLocale))
+        ?: isoMonth.trim()
+
+/** "2026-12-29", "09:00", "10:00" -> "Tue, 29 Dec · 9:00 – 10:00 AM". */
+fun formatSlotFriendly(isoDate: String, start: String, end: String): String {
+    val s = runCatching { java.time.LocalTime.parse(start.trim()) }.getOrNull()
+    val e = runCatching { java.time.LocalTime.parse(end.trim()) }.getOrNull()
+    val day = formatScheduleFriendly(isoDate, "")
+    if (s == null || e == null) return "$day · ${start.trim()}–${end.trim()}"
+    val full = java.time.format.DateTimeFormatter.ofPattern("h:mm a", englishLocale)
+    val short = java.time.format.DateTimeFormatter.ofPattern("h:mm", englishLocale)
+    val sameHalf = (s.hour < 12) == (e.hour < 12)
+    return "$day · ${(if (sameHalf) short else full).format(s)} – ${full.format(e)}"
+}
+
+/** Raw codes like "IN_PROGRESS" or "PENDING" -> "In progress" / "Pending"; readable text is kept. */
+fun formatStatusLabel(raw: String): String {
+    val text = raw.trim()
+    if (text.any { it.isLowerCase() }) return text
+    return text.replace('_', ' ').lowercase(englishLocale).replaceFirstChar { it.titlecase(englishLocale) }
+}
+
+/** Short customer-facing booking reference: last 8 characters, upper case. */
+fun formatBookingRef(bookingId: String): String = "#" + bookingId.trim().takeLast(8).uppercase(englishLocale)

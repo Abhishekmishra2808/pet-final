@@ -1,5 +1,7 @@
 package studio.manjupets.admin.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -66,9 +68,9 @@ fun AdminGrowthScreen(
                         OutlinedButton(onClick = viewModel::clearNotice) { Text("Dismiss") }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                     GrowthTab.entries.forEach { item ->
-                        FilterChip(selected = tab == item, onClick = { tab = item }, label = { Text(item.label) })
+                        FilterChip(selected = tab == item, onClick = { tab = item }, label = { Text(item.label, maxLines = 1, softWrap = false) })
                     }
                 }
 
@@ -132,9 +134,9 @@ fun AdminGrowthScreen(
                         StudioSurfaceCard {
                             StudioSectionHeader("Create Membership Plan")
                             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Plan name (e.g., Gold Club)") }, modifier = Modifier.fillMaxWidth())
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                 MembershipTier.entries.forEach { t ->
-                                    FilterChip(selected = tier == t, onClick = { tier = t }, label = { Text(t.name) })
+                                    FilterChip(selected = tier == t, onClick = { tier = t }, label = { Text(t.name, maxLines = 1, softWrap = false) })
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -182,9 +184,9 @@ fun AdminGrowthScreen(
                             StudioSectionHeader("Create Coupon")
                             OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Coupon code (e.g., PETVIP15)") }, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, modifier = Modifier.fillMaxWidth())
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                 CouponDiscountType.entries.forEach { dt ->
-                                    FilterChip(selected = type == dt, onClick = { type = dt }, label = { Text(dt.name) })
+                                    FilterChip(selected = type == dt, onClick = { type = dt }, label = { Text(dt.name, maxLines = 1, softWrap = false) })
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {

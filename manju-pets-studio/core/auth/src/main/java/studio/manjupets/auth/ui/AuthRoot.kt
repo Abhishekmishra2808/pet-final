@@ -247,7 +247,7 @@ private fun GoogleSignInScreen(
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Surface(shape = RoundedCornerShape(24.dp), color = CardWhite, shadowElevation = 8.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = studio.manjupets.ui.StudioCardShape, color = CardWhite, border = studio.manjupets.ui.studioCardBorder(), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = startSignIn,
