@@ -59,6 +59,7 @@ fun AdminAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
                     onOpenCatalogue = { navController.navigateAdminTab("catalogue") },
                     onOpenPeople = { navController.navigateAdminTab("people") },
                     onOpenGrowth = { navController.navigate("growth") },
+                    onOpenBooking = { bookingId -> navController.navigate("bookings/$bookingId") },
                 )
             }
             composable("growth") {

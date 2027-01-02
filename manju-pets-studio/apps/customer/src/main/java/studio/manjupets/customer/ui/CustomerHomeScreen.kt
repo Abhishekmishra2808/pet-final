@@ -99,6 +99,7 @@ fun HomeScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val duePayments by viewModel.duePayments.collectAsStateWithLifecycle()
+    val activeWalks by viewModel.activeWalks.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     LaunchedEffect(profile.uid) { viewModel.refresh(profile.uid) }
 
@@ -121,6 +122,7 @@ fun HomeScreen(
             onOpenBooking = onOpenBooking,
             onPayBooking = onPayBooking,
             duePayments = duePayments,
+            activeWalks = activeWalks,
             onRefresh = { viewModel.refresh(profile.uid) },
         )
         is LoadState.Ready -> HomeReady(
@@ -139,6 +141,7 @@ fun HomeScreen(
             onOpenBooking = onOpenBooking,
             onPayBooking = onPayBooking,
             duePayments = duePayments,
+            activeWalks = activeWalks,
             onRefresh = { viewModel.refresh(profile.uid) },
         )
     }
@@ -161,6 +164,7 @@ private fun HomeReady(
     onOpenBooking: (String) -> Unit,
     onPayBooking: (String) -> Unit,
     duePayments: List<studio.manjupets.model.CustomerBooking>,
+    activeWalks: List<studio.manjupets.model.CustomerBooking>,
     onRefresh: () -> Unit,
 ) {
     val slides = buildList {
@@ -200,6 +204,31 @@ private fun HomeReady(
         )
         Spacer(Modifier.height(14.dp))
         PromoCarousel(slides = slides, onBook = onBook)
+        if (activeWalks.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            activeWalks.forEach { booking ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .clickable { onOpenBooking(booking.id) },
+                    shape = RoundedCornerShape(20.dp),
+                    color = Orange,
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Live walk in progress", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                        Text("${booking.petName} · ${booking.serviceName}", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Tap to open the live map.", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
+                        Button(
+                            onClick = { onOpenBooking(booking.id) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Orange),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Open live walk") }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
         if (duePayments.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
             duePayments.forEach { booking ->

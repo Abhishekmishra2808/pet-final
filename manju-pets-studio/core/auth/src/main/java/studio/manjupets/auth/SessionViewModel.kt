@@ -3,6 +3,7 @@ package studio.manjupets.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,7 @@ class SessionViewModel @Inject constructor(
 
     private var expectedRole: AppRole = AppRole.CUSTOMER
     private var started = false
+    private var profileJob: Job? = null
 
     fun start(role: AppRole) {
         expectedRole = role
@@ -49,6 +51,7 @@ class SessionViewModel @Inject constructor(
         viewModelScope.launch {
             authRepository.authUid().collect { uid ->
                 if (uid == null) {
+                    profileJob?.cancel()
                     if (_state.value !is SessionState.Denied) {
                         _state.value = SessionState.SignedOut
                     }
@@ -139,6 +142,7 @@ class SessionViewModel @Inject constructor(
 
     fun signOut() {
         viewModelScope.launch {
+            profileJob?.cancel()
             authRepository.signOut()
             _state.value = SessionState.SignedOut
             _message.value = null
@@ -146,7 +150,12 @@ class SessionViewModel @Inject constructor(
     }
 
     private suspend fun resolve(uid: String) {
-        _state.value = SessionState.Loading
+        val cached = authRepository.loadProfile(uid, fromCache = true)
+        if (cached is AppResult.Success && canEnterApp(cached.value)) {
+            _state.value = SessionState.SignedIn(cached.value)
+        } else if (_state.value !is SessionState.SignedIn) {
+            _state.value = SessionState.Loading
+        }
         if (expectedRole == AppRole.STAFF) {
             val existing = authRepository.loadProfile(uid)
             val alreadyStaff = existing is AppResult.Success && existing.value.role == AppRole.STAFF
@@ -176,11 +185,9 @@ class SessionViewModel @Inject constructor(
         repeat(4) { attempt ->
             when (val profile = authRepository.loadProfile(uid)) {
                 is AppResult.Success -> {
-                    val staffApplicant = expectedRole == AppRole.STAFF &&
-                        profile.value.role != AppRole.ADMIN &&
-                        !profile.value.disabled
-                    if (AccessPolicy.allows(profile.value, expectedRole) || staffApplicant) {
+                    if (canEnterApp(profile.value)) {
                         _state.value = SessionState.SignedIn(profile.value)
+                        watchProfile(uid)
                     } else {
                         authRepository.signOut()
                         _state.value = SessionState.Denied(roleMismatchMessage(profile.value.role))
@@ -189,12 +196,42 @@ class SessionViewModel @Inject constructor(
                 }
                 is AppResult.Failure -> {
                     lastFailure = profile.message
-                    if (attempt < 3) delay(350)
+                    if (attempt < 3) delay(200)
                 }
             }
         }
+        if (_state.value is SessionState.SignedIn) {
+            watchProfile(uid)
+            return
+        }
         authRepository.signOut()
         _state.value = SessionState.Denied(lastFailure)
+    }
+
+    private fun watchProfile(uid: String) {
+        profileJob?.cancel()
+        profileJob = viewModelScope.launch {
+            authRepository.observeProfile(uid).collect { result ->
+                when (result) {
+                    is AppResult.Success -> {
+                        if (canEnterApp(result.value)) {
+                            _state.value = SessionState.SignedIn(result.value)
+                        } else {
+                            authRepository.signOut()
+                            _state.value = SessionState.Denied(roleMismatchMessage(result.value.role))
+                        }
+                    }
+                    is AppResult.Failure -> Unit
+                }
+            }
+        }
+    }
+
+    private fun canEnterApp(profile: UserProfile): Boolean {
+        val staffApplicant = expectedRole == AppRole.STAFF &&
+            profile.role != AppRole.ADMIN &&
+            !profile.disabled
+        return AccessPolicy.allows(profile, expectedRole) || staffApplicant
     }
 
     private fun roleMismatchMessage(actual: AppRole): String = when (expectedRole) {

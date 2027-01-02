@@ -4,9 +4,13 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
 import studio.manjupets.common.AppResult
 import studio.manjupets.firebase.FirebaseStatus
+import studio.manjupets.firebase.readSnapshot
 import studio.manjupets.model.AdminAuditLog
 import studio.manjupets.model.AppRole
 import studio.manjupets.model.AssignmentStatus
@@ -47,47 +51,61 @@ class FirestoreAdminRepository @Inject constructor(
     override val firebaseConfigured: Boolean
         get() = firebaseStatus.isConfigured()
 
-    override suspend fun loadDashboardMetrics(): AppResult<DashboardMetrics> = guarded {
+    override suspend fun loadDashboardMetrics(fromCache: Boolean): AppResult<DashboardMetrics> = guarded {
         requireAdminUid()
-        val bookings = loadAllBookingsOrThrow()
-        val customers = loadAllCustomersOrThrow()
-        val staff = loadAllStaffOrThrow()
-        DashboardMetricsCalculator.compute(bookings, customers, staff)
+        coroutineScope {
+            val bookingsDeferred = async { loadAllBookingsOrThrow(fromCache) }
+            val customersDeferred = async { loadAllCustomersOrThrow(fromCache) }
+            val staffDeferred = async { loadAllStaffOrThrow(fromCache) }
+            DashboardMetricsCalculator.compute(
+                bookingsDeferred.await(),
+                customersDeferred.await(),
+                staffDeferred.await(),
+            )
+        }
     }
 
-    override suspend fun loadBookings(): AppResult<List<CustomerBooking>> = guarded {
+    override suspend fun loadBookings(fromCache: Boolean): AppResult<List<CustomerBooking>> = guarded {
         requireAdminUid()
-        loadAllBookingsOrThrow()
+        loadAllBookingsOrThrow(fromCache)
     }
 
-    override suspend fun loadBookingDetail(bookingId: String): AppResult<BookingDetailSnapshot> = guarded {
+    override suspend fun loadBookingDetail(bookingId: String, fromCache: Boolean): AppResult<BookingDetailSnapshot> = guarded {
         requireAdminUid()
-        val bookingDoc = db().collection("bookings").document(bookingId).get().await()
-        val booking = bookingDoc.toBooking() ?: error("Booking not found.")
-        val assignmentDoc = db().collection("booking_assignments").document(bookingId).get().await()
-        val assignment = if (assignmentDoc.exists()) assignmentDoc.toAssignment() else null
-        val history = db().collection("booking_status_history")
-            .whereEqualTo("bookingId", bookingId)
-            .get()
-            .await()
-            .documents
-            .mapNotNull { it.toHistoryEntry() }
-            .sortedByDescending { it.timestampMillis }
-        val activeStaff = loadAllStaffOrThrow().filter { it.active }
-        val activeSlots = db().collection("availability_slots")
-            .whereEqualTo("active", true)
-            .get()
-            .await()
-            .documents
-            .mapNotNull { it.toSlot() }
-            .sortedWith(compareBy({ it.date }, { it.startTime }))
-        BookingDetailSnapshot(
-            booking = booking,
-            assignment = assignment,
-            history = history,
-            activeStaff = activeStaff,
-            activeSlots = activeSlots,
-        )
+        coroutineScope {
+            val bookingDeferred = async {
+                db().collection("bookings").document(bookingId).readSnapshot(fromCache).toBooking()
+                    ?: error("Booking not found.")
+            }
+            val assignmentDeferred = async {
+                val assignmentDoc = db().collection("booking_assignments").document(bookingId).readSnapshot(fromCache)
+                if (assignmentDoc.exists()) assignmentDoc.toAssignment() else null
+            }
+            val historyDeferred = async {
+                db().collection("booking_status_history")
+                    .whereEqualTo("bookingId", bookingId)
+                    .readSnapshot(fromCache)
+                    .documents
+                    .mapNotNull { it.toHistoryEntry() }
+                    .sortedByDescending { it.timestampMillis }
+            }
+            val staffDeferred = async { loadAllStaffOrThrow(fromCache).filter { it.active } }
+            val slotsDeferred = async {
+                db().collection("availability_slots")
+                    .whereEqualTo("active", true)
+                    .readSnapshot(fromCache)
+                    .documents
+                    .mapNotNull { it.toSlot() }
+                    .sortedWith(compareBy({ it.date }, { it.startTime }))
+            }
+            BookingDetailSnapshot(
+                booking = bookingDeferred.await(),
+                assignment = assignmentDeferred.await(),
+                history = historyDeferred.await(),
+                activeStaff = staffDeferred.await(),
+                activeSlots = slotsDeferred.await(),
+            )
+        }
     }
 
     override suspend fun transitionBookingStatus(
@@ -190,8 +208,15 @@ class FirestoreAdminRepository @Inject constructor(
         }
 
         val online = booking.paymentMethod == "UPI" || booking.paymentMethod == "CARD"
-        val paymentStatus = if (online && booking.amountMinorUnits > 0 && booking.paymentStatus != "PAID") {
+        val paymentStatus = if (
+            !studio.manjupets.model.TestFlags.SKIP_PAYMENTS &&
+            online &&
+            booking.amountMinorUnits > 0 &&
+            booking.paymentStatus != "PAID"
+        ) {
             "CHARGE_REQUESTED"
+        } else if (studio.manjupets.model.TestFlags.SKIP_PAYMENTS) {
+            "PAID"
         } else {
             booking.paymentStatus.ifBlank { "UNPAID" }
         }
@@ -219,7 +244,9 @@ class FirestoreAdminRepository @Inject constructor(
             mapOf(
                 "userId" to booking.customerId,
                 "title" to if (online) "Payment ready" else "Booking confirmed",
-                "body" to if (online) {
+                "body" to if (studio.manjupets.model.TestFlags.SKIP_PAYMENTS) {
+                    "Your ${booking.serviceName} booking is confirmed."
+                } else if (online) {
                     "Your ${booking.serviceName} booking is accepted. Pay ${booking.amountMinorUnits / 100} ${booking.currencyCode} from Home or Bookings."
                 } else {
                     "Your ${booking.serviceName} booking is confirmed. Pay cash at the visit."
@@ -470,21 +497,36 @@ class FirestoreAdminRepository @Inject constructor(
         )
     }
 
-    override suspend fun loadCatalogue(): AppResult<AdminCatalogueSnapshot> = guarded {
+    override suspend fun loadCatalogue(fromCache: Boolean): AppResult<AdminCatalogueSnapshot> = guarded {
         requireAdminUid()
-        val categories = db().collection("service_categories").get().await()
-            .documents.mapNotNull { it.toCategory() }
-            .sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase() }))
-        val services = db().collection("services").get().await()
-            .documents.mapNotNull { it.toService() }
-            .sortedBy { it.name.lowercase() }
-        val packages = db().collection("service_packages").get().await()
-            .documents.mapNotNull { it.toPackage() }
-            .sortedBy { it.name.lowercase() }
-        val addons = db().collection("service_addons").get().await()
-            .documents.mapNotNull { it.toAddon() }
-            .sortedBy { it.name.lowercase() }
-        AdminCatalogueSnapshot(categories, services, packages, addons)
+        coroutineScope {
+            val categoriesDeferred = async {
+                db().collection("service_categories").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toCategory() }
+                    .sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase() }))
+            }
+            val servicesDeferred = async {
+                db().collection("services").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toService() }
+                    .sortedBy { it.name.lowercase() }
+            }
+            val packagesDeferred = async {
+                db().collection("service_packages").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toPackage() }
+                    .sortedBy { it.name.lowercase() }
+            }
+            val addonsDeferred = async {
+                db().collection("service_addons").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toAddon() }
+                    .sortedBy { it.name.lowercase() }
+            }
+            AdminCatalogueSnapshot(
+                categoriesDeferred.await(),
+                servicesDeferred.await(),
+                packagesDeferred.await(),
+                addonsDeferred.await(),
+            )
+        }
     }
 
     override suspend fun saveCategory(category: ServiceCategory): AppResult<String> = guarded {
@@ -599,44 +641,70 @@ class FirestoreAdminRepository @Inject constructor(
         id
     }
 
-    override suspend fun loadPeople(): AppResult<PeopleSnapshot> = guarded {
+    override suspend fun loadPeople(fromCache: Boolean): AppResult<PeopleSnapshot> = guarded {
         requireAdminUid()
-        val customers = loadAllCustomersOrThrow()
-        val staff = loadAllStaffOrThrow()
-        val invites = db().collection("staff_invites").get().await()
-            .documents.mapNotNull { it.toStaffInvite() }
-            .sortedBy { it.email }
-        val walkerApplications = db().collection("walker_applications").get().await()
-            .documents.mapNotNull { it.toWalkerApplication() }
-            .sortedBy { it.fullName.lowercase() }
-        PeopleSnapshot(customers, staff, invites, walkerApplications)
+        coroutineScope {
+            val customersDeferred = async { loadAllCustomersOrThrow(fromCache) }
+            val staffDeferred = async { loadAllStaffOrThrow(fromCache) }
+            val invitesDeferred = async {
+                db().collection("staff_invites").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toStaffInvite() }
+                    .sortedBy { it.email }
+            }
+            val applicationsDeferred = async {
+                db().collection("walker_applications").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toWalkerApplication() }
+                    .sortedBy { it.fullName.lowercase() }
+            }
+            PeopleSnapshot(
+                customersDeferred.await(),
+                staffDeferred.await(),
+                invitesDeferred.await(),
+                applicationsDeferred.await(),
+            )
+        }
     }
 
-    override suspend fun loadCustomerDetail(customerId: String): AppResult<CustomerDetailSnapshot> = guarded {
+    override suspend fun loadCustomerDetail(customerId: String, fromCache: Boolean): AppResult<CustomerDetailSnapshot> = guarded {
         requireAdminUid()
-        val customerDoc = db().collection("customers").document(customerId).get().await()
-        val userDoc = db().collection("users").document(customerId).get().await()
-        val customer = CustomerSummary(
-            uid = customerId,
-            displayName = customerDoc.getString("displayName")
-                ?: userDoc.getString("displayName")
-                ?: "Customer",
-            email = customerDoc.getString("email")
-                ?: userDoc.getString("email")
-                ?: "",
-            phone = customerDoc.getString("phone").orEmpty(),
-            disabled = userDoc.getBoolean("disabled") == true,
-        )
-        val pets = db().collection("pets").whereEqualTo("customerId", customerId).get().await()
-            .documents.mapNotNull { it.toPet() }
-            .sortedBy { it.name.lowercase() }
-        val addresses = db().collection("addresses").whereEqualTo("customerId", customerId).get().await()
-            .documents.mapNotNull { it.toAddress() }
-            .sortedBy { it.label.lowercase() }
-        val bookings = db().collection("bookings").whereEqualTo("customerId", customerId).get().await()
-            .documents.mapNotNull { it.toBooking() }
-            .sortedWith(compareByDescending<CustomerBooking> { it.scheduledDate }.thenByDescending { it.scheduledStart })
-        CustomerDetailSnapshot(customer, pets, addresses, bookings)
+        coroutineScope {
+            val customerDocDeferred = async { db().collection("customers").document(customerId).readSnapshot(fromCache) }
+            val userDocDeferred = async { db().collection("users").document(customerId).readSnapshot(fromCache) }
+            val petsDeferred = async {
+                db().collection("pets").whereEqualTo("customerId", customerId).readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toPet() }
+                    .sortedBy { it.name.lowercase() }
+            }
+            val addressesDeferred = async {
+                db().collection("addresses").whereEqualTo("customerId", customerId).readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toAddress() }
+                    .sortedBy { it.label.lowercase() }
+            }
+            val bookingsDeferred = async {
+                db().collection("bookings").whereEqualTo("customerId", customerId).readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toBooking() }
+                    .sortedWith(compareByDescending<CustomerBooking> { it.scheduledDate }.thenByDescending { it.scheduledStart })
+            }
+            val customerDoc = customerDocDeferred.await()
+            val userDoc = userDocDeferred.await()
+            val customer = CustomerSummary(
+                uid = customerId,
+                displayName = customerDoc.getString("displayName")
+                    ?: userDoc.getString("displayName")
+                    ?: "Customer",
+                email = customerDoc.getString("email")
+                    ?: userDoc.getString("email")
+                    ?: "",
+                phone = customerDoc.getString("phone").orEmpty(),
+                disabled = userDoc.getBoolean("disabled") == true,
+            )
+            CustomerDetailSnapshot(
+                customer,
+                petsDeferred.await(),
+                addressesDeferred.await(),
+                bookingsDeferred.await(),
+            )
+        }
     }
 
     override suspend fun inviteStaff(email: String, staffRole: StaffJobRole): AppResult<Unit> = guarded {
@@ -716,7 +784,11 @@ class FirestoreAdminRepository @Inject constructor(
         }
         ref.update(
             mapOf(
-                "status" to if (approve) WalkerApplicationStatus.APPROVED.name else WalkerApplicationStatus.REJECTED.name,
+                "status" to when {
+                    !approve -> WalkerApplicationStatus.REJECTED.name
+                    studio.manjupets.model.TestFlags.SKIP_PAYMENTS -> WalkerApplicationStatus.PAID.name
+                    else -> WalkerApplicationStatus.APPROVED.name
+                },
                 "reviewNote" to note.trim(),
                 "reviewedBy" to adminUid,
                 "reviewedAt" to Timestamp.now(),
@@ -780,26 +852,49 @@ class FirestoreAdminRepository @Inject constructor(
             .sortedWith(compareByDescending<BookingAssignment> { it.scheduledDate }.thenByDescending { it.scheduledStart })
     }
 
-    override suspend fun loadStudioOps(): AppResult<AdminStudioSnapshot> = guarded {
+    override suspend fun loadStudioOps(fromCache: Boolean): AppResult<AdminStudioSnapshot> = guarded {
         requireAdminUid()
-        val slots = db().collection("availability_slots").get().await()
-            .documents.mapNotNull { it.toSlot() }
-            .sortedWith(compareByDescending<AvailabilitySlot> { it.date }.thenBy { it.startTime })
-        val areas = db().collection("service_areas").get().await()
-            .documents.mapNotNull { it.toServiceArea() }
-            .sortedBy { it.name.lowercase() }
-        val offers = db().collection("offers").get().await()
-            .documents.mapNotNull { it.toOffer() }
-            .sortedBy { it.title.lowercase() }
-        val reviews = db().collection("reviews").get().await()
-            .documents.mapNotNull { it.toReview() }
-        val contactSnap = db().collection("business_profile").document("studio").get().await()
-        val contact = if (contactSnap.exists()) contactSnap.toContact() else null
-        val auditLogs = db().collection("admin_audit_logs").get().await()
-            .documents.mapNotNull { it.toAuditLog() }
-            .sortedByDescending { it.timestampMillis }
-            .take(50)
-        AdminStudioSnapshot(slots, areas, offers, reviews, contact, auditLogs)
+        coroutineScope {
+            val slotsDeferred = async {
+                db().collection("availability_slots").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toSlot() }
+                    .sortedWith(compareByDescending<AvailabilitySlot> { it.date }.thenBy { it.startTime })
+            }
+            val areasDeferred = async {
+                db().collection("service_areas").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toServiceArea() }
+                    .sortedBy { it.name.lowercase() }
+            }
+            val offersDeferred = async {
+                db().collection("offers").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toOffer() }
+                    .sortedBy { it.title.lowercase() }
+            }
+            val reviewsDeferred = async {
+                db().collection("reviews").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toReview() }
+            }
+            val contactDeferred = async {
+                val contactSnap = db().collection("business_profile").document("studio").readSnapshot(fromCache)
+                if (contactSnap.exists()) contactSnap.toContact() else null
+            }
+            val auditDeferred = async {
+                db().collection("admin_audit_logs")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(50)
+                    .readSnapshot(fromCache)
+                    .documents
+                    .mapNotNull { it.toAuditLog() }
+            }
+            AdminStudioSnapshot(
+                slotsDeferred.await(),
+                areasDeferred.await(),
+                offersDeferred.await(),
+                reviewsDeferred.await(),
+                contactDeferred.await(),
+                auditDeferred.await(),
+            )
+        }
     }
 
     override suspend fun saveSlot(slot: AvailabilitySlot): AppResult<String> = guarded {
@@ -899,13 +994,128 @@ class FirestoreAdminRepository @Inject constructor(
         writeAuditLog(adminUid, "SAVE_STUDIO_PROFILE", "business_profile", "studio", "Updated studio contact profile.")
     }
 
-    private suspend fun loadAllBookingsOrThrow(): List<CustomerBooking> =
-        db().collection("bookings").get().await()
+    override suspend fun loadActiveWalkBookings(fromCache: Boolean): AppResult<List<CustomerBooking>> = guarded {
+        requireAdminUid()
+        db().collection("bookings")
+            .whereEqualTo("status", BookingStatus.IN_PROGRESS.name)
+            .readSnapshot(fromCache)
+            .documents
+            .mapNotNull { it.toBooking() }
+            .sortedWith(compareByDescending<CustomerBooking> { it.scheduledDate }.thenByDescending { it.scheduledStart })
+    }
+
+    override suspend fun ensureDemoLiveWalk(): AppResult<CustomerBooking?> = guarded {
+        requireAdminUid()
+        if (!studio.manjupets.model.TestFlags.SKIP_PAYMENTS) return@guarded null
+        val bookingId = studio.manjupets.model.TestFlags.DEMO_WALK_BOOKING_ID
+        val existingDemo = db().collection("bookings").document(bookingId).get().await().toBooking()
+        if (existingDemo != null && existingDemo.status == BookingStatus.IN_PROGRESS) {
+            val session = db().collection("walk_sessions").document(bookingId).get().await()
+            if (session.exists() && session.getString("status") == "ACTIVE") {
+                return@guarded existingDemo
+            }
+        }
+        if (existingDemo == null) {
+            return@guarded null
+        }
+
+        val customerId = existingDemo.customerId
+        val customerName = existingDemo.customerName.ifBlank { "Customer" }
+        val staff = loadAllStaffOrThrow().firstOrNull { it.active }
+            ?: error("Approve and activate a Pet Captain before showing a demo walk.")
+        val source = existingDemo
+        val now = Timestamp.now()
+        val startedAtMillis = System.currentTimeMillis() - 12 * 60 * 1000L
+        val bookingPayload = mapOf(
+            "customerId" to customerId,
+            "customerName" to customerName,
+            "customerEmail" to studio.manjupets.model.TestFlags.DEMO_WALK_CUSTOMER_EMAIL,
+            "petId" to (source?.petId ?: "demo-pet"),
+            "petName" to (source?.petName ?: "Bruno"),
+            "petType" to (source?.petType ?: "DOG"),
+            "breed" to (source?.breed ?: "Indie"),
+            "serviceId" to (source?.serviceId ?: "demo-walk"),
+            "serviceName" to (source?.serviceName?.ifBlank { "Dog Walking" } ?: "Dog Walking"),
+            "packageId" to (source?.packageId ?: ""),
+            "packageName" to (source?.packageName ?: ""),
+            "addonIds" to (source?.addonIds ?: emptyList<String>()),
+            "addonNames" to (source?.addonNames ?: emptyList<String>()),
+            "slotId" to "",
+            "scheduledDate" to java.time.LocalDate.now().toString(),
+            "scheduledStart" to "10:00",
+            "addressId" to (source?.addressId ?: "demo-address"),
+            "addressSummary" to (source?.addressSummary ?: "Demo walk route"),
+            "specialInstructions" to "Demo live walk for testing.",
+            "status" to BookingStatus.IN_PROGRESS.name,
+            "amountMinorUnits" to (source?.amountMinorUnits ?: 29900L),
+            "currencyCode" to (source?.currencyCode ?: "INR"),
+            "assignedStaffId" to staff.uid,
+            "assignedStaffName" to staff.displayName,
+            "paymentMethod" to "UPI",
+            "paymentStatus" to "PAID",
+            "paymentReference" to "TEST_SKIP",
+            "updatedAt" to now,
+            "createdAt" to now,
+        )
+        db().collection("bookings").document(bookingId).set(bookingPayload).await()
+        db().collection("booking_assignments").document(bookingId).set(
+            mapOf(
+                "bookingId" to bookingId,
+                "customerId" to customerId,
+                "customerName" to customerName,
+                "staffId" to staff.uid,
+                "staffName" to staff.displayName,
+                "scheduledDate" to java.time.LocalDate.now().toString(),
+                "scheduledStart" to "10:00",
+                "serviceName" to (bookingPayload["serviceName"] as String),
+                "petName" to (bookingPayload["petName"] as String),
+                "petType" to (bookingPayload["petType"] as String),
+                "breed" to (bookingPayload["breed"] as String),
+                "addressSummary" to (bookingPayload["addressSummary"] as String),
+                "specialInstructions" to "Demo live walk for testing.",
+                "bookingStatus" to BookingStatus.IN_PROGRESS.name,
+                "assignmentStatus" to "ACCEPTED",
+                "beforePhotoUrl" to "https://example.com/demo-before.jpg",
+                "beforePhotoNote" to "Demo before-walk photo",
+                "notes" to "Demo live walk",
+                "assignedBy" to requireAdminUid(),
+                "updatedAt" to now,
+                "createdAt" to now,
+            ),
+        ).await()
+        val points = listOf(
+            mapOf("lat" to 28.6139, "lng" to 77.2090, "at" to startedAtMillis, "acc" to 8.0),
+            mapOf("lat" to 28.6146, "lng" to 77.2102, "at" to startedAtMillis + 180_000L, "acc" to 7.0),
+            mapOf("lat" to 28.6154, "lng" to 77.2111, "at" to startedAtMillis + 360_000L, "acc" to 6.0),
+            mapOf("lat" to 28.6161, "lng" to 77.2120, "at" to System.currentTimeMillis(), "acc" to 6.0),
+        )
+        db().collection("walk_sessions").document(bookingId).set(
+            mapOf(
+                "bookingId" to bookingId,
+                "customerId" to customerId,
+                "staffId" to staff.uid,
+                "staffName" to staff.displayName,
+                "petName" to (bookingPayload["petName"] as String),
+                "status" to "ACTIVE",
+                "beforePhotoUrl" to "https://example.com/demo-before.jpg",
+                "startedAtMillis" to startedAtMillis,
+                "endedAtMillis" to 0L,
+                "lastUpdatedAtMillis" to System.currentTimeMillis(),
+                "totalDistanceMeters" to 420.0,
+                "points" to points,
+                "updatedAt" to now,
+            ),
+        ).await()
+        db().collection("bookings").document(bookingId).get().await().toBooking()
+    }
+
+    private suspend fun loadAllBookingsOrThrow(fromCache: Boolean = false): List<CustomerBooking> =
+        db().collection("bookings").readSnapshot(fromCache)
             .documents.mapNotNull { it.toBooking() }
             .sortedWith(compareByDescending<CustomerBooking> { it.scheduledDate }.thenByDescending { it.scheduledStart })
 
-    private suspend fun loadAllCustomersOrThrow(): List<CustomerSummary> {
-        val customerDocs = db().collection("customers").get().await().documents
+    private suspend fun loadAllCustomersOrThrow(fromCache: Boolean = false): List<CustomerSummary> {
+        val customerDocs = db().collection("customers").readSnapshot(fromCache).documents
         return customerDocs.map { doc ->
             CustomerSummary(
                 uid = doc.id,
@@ -916,8 +1126,8 @@ class FirestoreAdminRepository @Inject constructor(
         }.sortedBy { it.displayName.lowercase() }
     }
 
-    private suspend fun loadAllStaffOrThrow(): List<StaffProfile> =
-        db().collection("staff").get().await()
+    private suspend fun loadAllStaffOrThrow(fromCache: Boolean = false): List<StaffProfile> =
+        db().collection("staff").readSnapshot(fromCache)
             .documents.mapNotNull { it.toStaffProfile() }
             .sortedBy { it.displayName.lowercase() }
 

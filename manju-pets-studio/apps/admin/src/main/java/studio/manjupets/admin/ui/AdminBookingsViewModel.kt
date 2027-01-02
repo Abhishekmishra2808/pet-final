@@ -52,15 +52,11 @@ class AdminBookingsViewModel @Inject constructor(
 
     fun refreshBookings() {
         viewModelScope.launch {
-            _bookings.value = AdminLoadState.Loading
-            _bookings.value = when (val res = repository.loadBookings()) {
-                is AppResult.Success -> if (res.value.isEmpty()) {
-                    AdminLoadState.Empty("No customer bookings have been submitted yet.")
-                } else {
-                    AdminLoadState.Ready(res.value)
-                }
-                is AppResult.Failure -> AdminLoadState.Failed(res.message)
+            if (_bookings.value !is AdminLoadState.Ready) {
+                _bookings.value = AdminLoadState.Loading
+                applyBookings(repository.loadBookings(fromCache = true), allowEmpty = false)
             }
+            applyBookings(repository.loadBookings(), allowEmpty = true)
         }
     }
 
@@ -69,10 +65,16 @@ class AdminBookingsViewModel @Inject constructor(
             val current = _detail.value
             if (current !is AdminLoadState.Ready || current.value.booking.id != bookingId) {
                 _detail.value = AdminLoadState.Loading
+                when (val cached = repository.loadBookingDetail(bookingId, fromCache = true)) {
+                    is AppResult.Success -> _detail.value = AdminLoadState.Ready(cached.value)
+                    is AppResult.Failure -> Unit
+                }
             }
-            _detail.value = when (val res = repository.loadBookingDetail(bookingId)) {
-                is AppResult.Success -> AdminLoadState.Ready(res.value)
-                is AppResult.Failure -> AdminLoadState.Failed(res.message)
+            when (val res = repository.loadBookingDetail(bookingId)) {
+                is AppResult.Success -> _detail.value = AdminLoadState.Ready(res.value)
+                is AppResult.Failure -> if (_detail.value !is AdminLoadState.Ready) {
+                    _detail.value = AdminLoadState.Failed(res.message)
+                }
             }
         }
     }
@@ -90,7 +92,8 @@ class AdminBookingsViewModel @Inject constructor(
         val online = paymentMethod == "UPI" || paymentMethod == "CARD"
         val success = when {
             !accept -> "Request rejected."
-            online -> "Request accepted. Payment is now available in the customer app."
+            online && !studio.manjupets.model.TestFlags.SKIP_PAYMENTS -> "Request accepted. Payment is now available in the customer app."
+            online -> "Request accepted. Payment is skipped for testing."
             else -> "Cash booking confirmed."
         }
         runAction(bookingId, success) {
@@ -160,6 +163,25 @@ class AdminBookingsViewModel @Inject constructor(
                     BookingStatus.REFUND_PENDING,
                     BookingStatus.REFUNDED,
                 )
+            }
+        }
+    }
+
+    private fun applyBookings(result: AppResult<List<CustomerBooking>>, allowEmpty: Boolean) {
+        when (result) {
+            is AppResult.Success -> {
+                _bookings.value = if (result.value.isEmpty()) {
+                    if (allowEmpty) {
+                        AdminLoadState.Empty("No customer bookings have been submitted yet.")
+                    } else {
+                        _bookings.value
+                    }
+                } else {
+                    AdminLoadState.Ready(result.value)
+                }
+            }
+            is AppResult.Failure -> if (allowEmpty && _bookings.value !is AdminLoadState.Ready) {
+                _bookings.value = AdminLoadState.Failed(result.message)
             }
         }
     }

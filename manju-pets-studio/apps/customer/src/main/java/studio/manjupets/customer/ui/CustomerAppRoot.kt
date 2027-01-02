@@ -76,10 +76,10 @@ fun CustomerAppRoot(profile: UserProfile, onSignOut: () -> Unit) {
             navController,
             startDestination = "home",
             modifier = Modifier.padding(padding),
-            enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 14 } },
-            exitTransition = { fadeOut(tween(160)) },
-            popEnterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(220)) { -it / 14 } },
-            popExitTransition = { fadeOut(tween(160)) + slideOutHorizontally(tween(180)) { it / 14 } },
+            enterTransition = { fadeIn(tween(120)) + slideInHorizontally(tween(120)) { it / 18 } },
+            exitTransition = { fadeOut(tween(90)) },
+            popEnterTransition = { fadeIn(tween(120)) + slideInHorizontally(tween(120)) { -it / 18 } },
+            popExitTransition = { fadeOut(tween(90)) + slideOutHorizontally(tween(100)) { it / 18 } },
         ) {
             composable("home") {
                 HomeScreen(

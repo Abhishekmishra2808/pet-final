@@ -65,10 +65,12 @@ data class AdminStudioSnapshot(
 interface AdminRepository {
     val firebaseConfigured: Boolean
 
-    suspend fun loadDashboardMetrics(): AppResult<DashboardMetrics>
+    suspend fun loadDashboardMetrics(fromCache: Boolean = false): AppResult<DashboardMetrics>
+    suspend fun ensureDemoLiveWalk(): AppResult<CustomerBooking?>
+    suspend fun loadActiveWalkBookings(fromCache: Boolean = false): AppResult<List<CustomerBooking>>
 
-    suspend fun loadBookings(): AppResult<List<CustomerBooking>>
-    suspend fun loadBookingDetail(bookingId: String): AppResult<BookingDetailSnapshot>
+    suspend fun loadBookings(fromCache: Boolean = false): AppResult<List<CustomerBooking>>
+    suspend fun loadBookingDetail(bookingId: String, fromCache: Boolean = false): AppResult<BookingDetailSnapshot>
     suspend fun transitionBookingStatus(
         bookingId: String,
         newStatus: BookingStatus,
@@ -92,15 +94,15 @@ interface AdminRepository {
         reason: String,
     ): AppResult<Unit>
 
-    suspend fun loadCatalogue(): AppResult<AdminCatalogueSnapshot>
+    suspend fun loadCatalogue(fromCache: Boolean = false): AppResult<AdminCatalogueSnapshot>
     suspend fun saveCategory(category: ServiceCategory): AppResult<String>
     suspend fun saveService(service: CatalogueService): AppResult<String>
     suspend fun toggleServiceActive(serviceId: String, active: Boolean): AppResult<Unit>
     suspend fun savePackage(pack: ServicePackageOffer): AppResult<String>
     suspend fun saveAddon(addon: ServiceAddonOffer): AppResult<String>
 
-    suspend fun loadPeople(): AppResult<PeopleSnapshot>
-    suspend fun loadCustomerDetail(customerId: String): AppResult<CustomerDetailSnapshot>
+    suspend fun loadPeople(fromCache: Boolean = false): AppResult<PeopleSnapshot>
+    suspend fun loadCustomerDetail(customerId: String, fromCache: Boolean = false): AppResult<CustomerDetailSnapshot>
     suspend fun inviteStaff(email: String, staffRole: StaffJobRole): AppResult<Unit>
     suspend fun saveStaffProfile(staff: StaffProfile): AppResult<Unit>
     suspend fun setStaffEnabled(staffUid: String, enabled: Boolean): AppResult<Unit>
@@ -108,7 +110,7 @@ interface AdminRepository {
     suspend fun markWalkerDepositReceived(uid: String, reference: String): AppResult<Unit>
     suspend fun loadStaffAssignments(staffUid: String): AppResult<List<BookingAssignment>>
 
-    suspend fun loadStudioOps(): AppResult<AdminStudioSnapshot>
+    suspend fun loadStudioOps(fromCache: Boolean = false): AppResult<AdminStudioSnapshot>
     suspend fun saveSlot(slot: AvailabilitySlot): AppResult<String>
     suspend fun toggleSlotActive(slotId: String, active: Boolean): AppResult<Unit>
     suspend fun saveServiceArea(area: ServiceArea): AppResult<String>

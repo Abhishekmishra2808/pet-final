@@ -4,9 +4,12 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
 import studio.manjupets.common.AppResult
 import studio.manjupets.firebase.FirebaseStatus
+import studio.manjupets.firebase.readSnapshot
 import studio.manjupets.model.CustomerMembership
 import studio.manjupets.model.InAppNotification
 import studio.manjupets.model.LoyaltyTransaction
@@ -119,34 +122,44 @@ class FirestoreCustomerEngagementRepository @Inject constructor(
 ) : CustomerEngagementRepository {
     override suspend fun loadRewards(customerId: String): AppResult<RewardsSnapshot> = guarded {
         requireCustomer(customerId)
-        val plans = db().collection("membership_plans")
-            .whereEqualTo("active", true)
-            .get()
-            .await()
-            .documents
-            .mapNotNull { it.toPlan() }
-            .sortedBy { it.priceMinorUnits }
-        val memberships = db().collection("memberships")
-            .whereEqualTo("customerId", customerId)
-            .get()
-            .await()
-            .documents
-            .mapNotNull { it.toCustomerMembership() }
-        val activeMembership = memberships.firstOrNull { it.active }
-        val loyalty = db().collection("loyalty_transactions")
-            .whereEqualTo("customerId", customerId)
-            .get()
-            .await()
-            .documents
-            .mapNotNull { it.toLoyalty() }
-            .sortedByDescending { it.createdAtMillis }
-        val referrals = db().collection("referrals")
-            .whereEqualTo("referrerCustomerId", customerId)
-            .get()
-            .await()
-            .documents
-            .mapNotNull { it.toReferral() }
-        RewardsSnapshot(activeMembership, plans, loyalty, referrals)
+        coroutineScope {
+            val plansDeferred = async {
+                db().collection("membership_plans")
+                    .whereEqualTo("active", true)
+                    .readSnapshot()
+                    .documents
+                    .mapNotNull { it.toPlan() }
+                    .sortedBy { it.priceMinorUnits }
+            }
+            val membershipsDeferred = async {
+                db().collection("memberships")
+                    .whereEqualTo("customerId", customerId)
+                    .readSnapshot()
+                    .documents
+                    .mapNotNull { it.toCustomerMembership() }
+            }
+            val loyaltyDeferred = async {
+                db().collection("loyalty_transactions")
+                    .whereEqualTo("customerId", customerId)
+                    .readSnapshot()
+                    .documents
+                    .mapNotNull { it.toLoyalty() }
+                    .sortedByDescending { it.createdAtMillis }
+            }
+            val referralsDeferred = async {
+                db().collection("referrals")
+                    .whereEqualTo("referrerCustomerId", customerId)
+                    .readSnapshot()
+                    .documents
+                    .mapNotNull { it.toReferral() }
+            }
+            RewardsSnapshot(
+                activeMembership = membershipsDeferred.await().firstOrNull { it.active },
+                plans = plansDeferred.await(),
+                loyaltyTransactions = loyaltyDeferred.await(),
+                referrals = referralsDeferred.await(),
+            )
+        }
     }
 
     override suspend fun loadPayments(customerId: String): AppResult<List<PaymentRecord>> = guarded {

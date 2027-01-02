@@ -76,7 +76,9 @@ class WalkerOnboardingRepository @Inject constructor(
     suspend fun activatePaidWalker(uid: String): AppResult<Unit> = runCatching {
         val application = db().collection(COLLECTION).document(uid).get().await().toApplication(uid)
             ?: error("Walker application was not found.")
-        if (application.status != WalkerApplicationStatus.PAID) {
+        val canActivate = application.status == WalkerApplicationStatus.PAID ||
+            (studio.manjupets.model.TestFlags.SKIP_PAYMENTS && application.status == WalkerApplicationStatus.APPROVED)
+        if (!canActivate) {
             error("The refundable deposit is not marked paid yet.")
         }
         val auth = FirebaseAuth.getInstance().currentUser ?: error("Sign in again.")

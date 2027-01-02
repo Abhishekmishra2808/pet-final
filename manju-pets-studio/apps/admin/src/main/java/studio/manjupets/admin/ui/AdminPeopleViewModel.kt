@@ -45,17 +45,27 @@ class AdminPeopleViewModel @Inject constructor(
 
     fun refresh() {
         viewModelScope.launch {
-            _people.value = AdminLoadState.Loading
-            _people.value = when (val res = repository.loadPeople()) {
-                is AppResult.Success -> AdminLoadState.Ready(res.value)
-                is AppResult.Failure -> AdminLoadState.Failed(res.message)
+            if (_people.value !is AdminLoadState.Ready) {
+                _people.value = AdminLoadState.Loading
+                when (val cached = repository.loadPeople(fromCache = true)) {
+                    is AppResult.Success -> _people.value = AdminLoadState.Ready(cached.value)
+                    is AppResult.Failure -> Unit
+                }
+            }
+            when (val res = repository.loadPeople()) {
+                is AppResult.Success -> _people.value = AdminLoadState.Ready(res.value)
+                is AppResult.Failure -> if (_people.value !is AdminLoadState.Ready) {
+                    _people.value = AdminLoadState.Failed(res.message)
+                }
             }
         }
     }
 
     fun loadCustomerDetail(customerId: String) {
         viewModelScope.launch {
-            _customerDetail.value = AdminLoadState.Loading
+            if (_customerDetail.value !is AdminLoadState.Ready) {
+                _customerDetail.value = AdminLoadState.Loading
+            }
             _customerDetail.value = when (val res = repository.loadCustomerDetail(customerId)) {
                 is AppResult.Success -> AdminLoadState.Ready(res.value)
                 is AppResult.Failure -> AdminLoadState.Failed(res.message)

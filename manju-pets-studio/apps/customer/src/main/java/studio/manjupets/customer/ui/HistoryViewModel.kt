@@ -3,6 +3,9 @@ package studio.manjupets.customer.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,21 +29,16 @@ class HistoryViewModel @Inject constructor(
     val message: StateFlow<String?> = _message.asStateFlow()
     private val _contact = MutableStateFlow<BusinessContact?>(null)
     val contact: StateFlow<BusinessContact?> = _contact.asStateFlow()
+    private var observeJob: Job? = null
 
     fun refresh(customerId: String) {
-        viewModelScope.launch {
+        observeJob?.cancel()
+        observeJob = viewModelScope.launch {
             if (_state.value !is LoadState.Ready) {
                 _state.value = LoadState.Loading
             }
-            when (val result = repository.loadBookings(customerId)) {
-                is AppResult.Failure -> _state.value = LoadState.Failed(result.message)
-                is AppResult.Success -> {
-                    _state.value = if (result.value.isEmpty()) {
-                        LoadState.Empty("No bookings are saved on this account.")
-                    } else {
-                        LoadState.Ready(result.value)
-                    }
-                }
+            repository.observeBookings(customerId).collect { result ->
+                applyBookings(result, allowEmpty = true)
             }
         }
     }
@@ -52,13 +50,25 @@ class HistoryViewModel @Inject constructor(
                 _detail.value = LoadState.Loading
             }
             _message.value = null
-            when (val result = repository.loadBooking(customerId, bookingId)) {
-                is AppResult.Failure -> _detail.value = LoadState.Failed(result.message)
-                is AppResult.Success -> _detail.value = LoadState.Ready(result.value)
+            if (_detail.value !is LoadState.Ready) {
+                when (val cached = repository.loadBooking(customerId, bookingId, fromCache = true)) {
+                    is AppResult.Success -> _detail.value = LoadState.Ready(cached.value)
+                    is AppResult.Failure -> Unit
+                }
             }
-            when (val contactResult = repository.loadContact()) {
-                is AppResult.Success -> _contact.value = contactResult.value
-                is AppResult.Failure -> _contact.value = null
+            coroutineScope {
+                val bookingDeferred = async { repository.loadBooking(customerId, bookingId) }
+                val contactDeferred = async { repository.loadContact() }
+                when (val result = bookingDeferred.await()) {
+                    is AppResult.Failure -> if (_detail.value !is LoadState.Ready) {
+                        _detail.value = LoadState.Failed(result.message)
+                    }
+                    is AppResult.Success -> _detail.value = LoadState.Ready(result.value)
+                }
+                when (val contactResult = contactDeferred.await()) {
+                    is AppResult.Success -> _contact.value = contactResult.value
+                    is AppResult.Failure -> if (_contact.value == null) _contact.value = null
+                }
             }
         }
     }
@@ -86,4 +96,19 @@ class HistoryViewModel @Inject constructor(
 
     fun groomingHistory(bookings: List<CustomerBooking>): List<CustomerBooking> =
         bookings.filter { it.status == BookingStatus.COMPLETED }
+
+    private fun applyBookings(result: AppResult<List<CustomerBooking>>, allowEmpty: Boolean) {
+        when (result) {
+            is AppResult.Failure -> if (allowEmpty && _state.value !is LoadState.Ready) {
+                _state.value = LoadState.Failed(result.message)
+            }
+            is AppResult.Success -> {
+                if (result.value.isEmpty()) {
+                    if (allowEmpty) _state.value = LoadState.Empty("No bookings are saved on this account.")
+                } else {
+                    _state.value = LoadState.Ready(result.value)
+                }
+            }
+        }
+    }
 }

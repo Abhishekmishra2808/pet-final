@@ -3,6 +3,8 @@ package studio.manjupets.customer.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,41 +63,64 @@ class BookingViewModel @Inject constructor(
                 )
                 return@launch
             }
-            val catalogue = repository.loadCatalogue()
-            val pets = repository.loadPets(customerId)
-            val addresses = repository.loadAddresses(customerId)
-            val failure = listOf(catalogue, pets, addresses)
-                .filterIsInstance<AppResult.Failure>()
-                .firstOrNull()
-            if (failure != null) {
+            applyBookingLoad(customerId, preferredServiceId, fromCache = true, keepLoadingOnMiss = true)
+            applyBookingLoad(customerId, preferredServiceId, fromCache = false, keepLoadingOnMiss = false)
+        }
+    }
+
+    private suspend fun applyBookingLoad(
+        customerId: String,
+        preferredServiceId: String,
+        fromCache: Boolean,
+        keepLoadingOnMiss: Boolean,
+    ) {
+        val (catalogue, pets, addresses) = coroutineScope {
+            val catalogueDeferred = async { repository.loadCatalogue(fromCache) }
+            val petsDeferred = async { repository.loadPets(customerId, fromCache) }
+            val addressesDeferred = async { repository.loadAddresses(customerId, fromCache) }
+            Triple(catalogueDeferred.await(), petsDeferred.await(), addressesDeferred.await())
+        }
+        val failure = listOf(catalogue, pets, addresses)
+            .filterIsInstance<AppResult.Failure>()
+            .firstOrNull()
+        if (failure != null) {
+            if (!keepLoadingOnMiss && _state.value.catalogue == null) {
                 _state.value = BookingUi(loading = false, error = failure.message)
-                return@launch
             }
-            val feed = (catalogue as AppResult.Success).value
-            if (feed.services.isEmpty()) {
+            return
+        }
+        val feed = (catalogue as AppResult.Success).value
+        if (feed.services.isEmpty()) {
+            if (!keepLoadingOnMiss) {
                 _state.value = BookingUi(
                     loading = false,
                     error = "No active services are published, so a booking cannot be submitted.",
                 )
-                return@launch
             }
-            val petList = (pets as AppResult.Success).value
-            val addressList = (addresses as AppResult.Success).value
-            val preferredPet = petList.singleOrNull()
-            val preferredService = feed.services.firstOrNull { it.id == preferredServiceId }
-            _state.value = BookingUi(
-                loading = false,
-                catalogue = feed,
-                pets = petList,
-                addresses = addressList,
-                petType = preferredPet?.petType,
-                petId = preferredPet?.id.orEmpty(),
-                breed = preferredPet?.breed.orEmpty(),
-                serviceId = preferredService?.id.orEmpty(),
-                date = LocalDate.now().toString(),
-                addressId = addressList.firstOrNull()?.id.orEmpty(),
-            )
+            return
         }
+        val petList = (pets as AppResult.Success).value
+        val addressList = (addresses as AppResult.Success).value
+        val preferredPet = petList.singleOrNull()
+        val preferredService = feed.services.firstOrNull { it.id == preferredServiceId }
+        val current = _state.value
+        _state.value = BookingUi(
+            loading = false,
+            catalogue = feed,
+            pets = petList,
+            addresses = addressList,
+            petType = current.petType ?: preferredPet?.petType,
+            petId = current.petId.ifBlank { preferredPet?.id.orEmpty() },
+            breed = current.breed.ifBlank { preferredPet?.breed.orEmpty() },
+            serviceId = current.serviceId.ifBlank { preferredService?.id.orEmpty() },
+            packageId = current.packageId,
+            addonIds = current.addonIds,
+            date = current.date.ifBlank { LocalDate.now().toString() },
+            startTime = current.startTime,
+            addressId = current.addressId.ifBlank { addressList.firstOrNull()?.id.orEmpty() },
+            instructions = current.instructions,
+            paymentMethod = current.paymentMethod,
+        )
     }
 
     fun update(transform: (BookingUi) -> BookingUi) {

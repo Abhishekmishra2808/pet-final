@@ -1,5 +1,6 @@
 package studio.manjupets.staff.data
 
+import kotlinx.coroutines.flow.Flow
 import studio.manjupets.common.AppResult
 import studio.manjupets.model.AssignmentStatus
 import studio.manjupets.model.BookingAssignment
@@ -16,8 +17,9 @@ data class StaffHomeSnapshot(
 interface StaffRepository {
     val firebaseConfigured: Boolean
 
-    suspend fun loadHome(staffUid: String): AppResult<StaffHomeSnapshot>
-    suspend fun loadAssignment(staffUid: String, bookingId: String): AppResult<BookingAssignment>
+    suspend fun loadHome(staffUid: String, fromCache: Boolean = false): AppResult<StaffHomeSnapshot>
+    fun observeHome(staffUid: String): Flow<AppResult<StaffHomeSnapshot>>
+    suspend fun loadAssignment(staffUid: String, bookingId: String, fromCache: Boolean = false): AppResult<BookingAssignment>
     suspend fun respondToAssignment(
         staffUid: String,
         bookingId: String,

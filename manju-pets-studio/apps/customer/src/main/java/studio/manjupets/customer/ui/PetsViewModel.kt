@@ -24,17 +24,11 @@ class PetsViewModel @Inject constructor(
 
     fun refresh(customerId: String) {
         viewModelScope.launch {
-            _state.value = LoadState.Loading
-            when (val result = repository.loadPets(customerId)) {
-                is AppResult.Failure -> _state.value = LoadState.Failed(result.message)
-                is AppResult.Success -> {
-                    _state.value = if (result.value.isEmpty()) {
-                        LoadState.Empty("No pets are saved on this account.")
-                    } else {
-                        LoadState.Ready(result.value)
-                    }
-                }
+            if (_state.value !is LoadState.Ready) {
+                _state.value = LoadState.Loading
+                applyPets(repository.loadPets(customerId, fromCache = true), allowEmpty = false)
             }
+            applyPets(repository.loadPets(customerId), allowEmpty = true)
         }
     }
 
@@ -74,6 +68,21 @@ class PetsViewModel @Inject constructor(
             when (val result = repository.deletePet(petId)) {
                 is AppResult.Failure -> _message.value = result.message
                 is AppResult.Success -> refresh(customerId)
+            }
+        }
+    }
+
+    private fun applyPets(result: AppResult<List<PetProfile>>, allowEmpty: Boolean) {
+        when (result) {
+            is AppResult.Failure -> if (allowEmpty && _state.value !is LoadState.Ready) {
+                _state.value = LoadState.Failed(result.message)
+            }
+            is AppResult.Success -> {
+                if (result.value.isEmpty()) {
+                    if (allowEmpty) _state.value = LoadState.Empty("No pets are saved on this account.")
+                } else {
+                    _state.value = LoadState.Ready(result.value)
+                }
             }
         }
     }

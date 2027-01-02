@@ -40,6 +40,10 @@ service cloud.firestore {
         && userDoc().disabled != true;
     }
 
+    function canReadActiveCatalogue() {
+      return isAdmin() || (signedIn() && resource.data.active == true);
+    }
+
     function invitePath(email) {
       return /databases/$(database)/documents/staff_invites/$(email);
     }
@@ -73,7 +77,7 @@ service cloud.firestore {
           && request.resource.data.role == 'STAFF'
           && request.resource.data.disabled == resource.data.disabled
           && exists(/databases/$(database)/documents/walker_applications/$(uid))
-          && get(/databases/$(database)/documents/walker_applications/$(uid)).data.status == 'PAID'
+          && get(/databases/$(database)/documents/walker_applications/$(uid)).data.status in ['PAID', 'APPROVED']
         );
       allow delete: if false;
     }
@@ -299,27 +303,27 @@ service cloud.firestore {
     }
 
     match /service_categories/{id} {
-      allow read: if signedIn();
+      allow read: if canReadActiveCatalogue();
       allow write: if isAdmin();
     }
 
     match /services/{id} {
-      allow read: if signedIn();
+      allow read: if canReadActiveCatalogue();
       allow write: if isAdmin();
     }
 
     match /service_packages/{id} {
-      allow read: if signedIn();
+      allow read: if canReadActiveCatalogue();
       allow write: if isAdmin();
     }
 
     match /service_addons/{id} {
-      allow read: if signedIn();
+      allow read: if canReadActiveCatalogue();
       allow write: if isAdmin();
     }
 
     match /membership_plans/{id} {
-      allow read: if signedIn();
+      allow read: if canReadActiveCatalogue();
       allow write: if isAdmin();
     }
 
@@ -357,7 +361,7 @@ service cloud.firestore {
     }
 
     match /availability_slots/{id} {
-      allow read: if signedIn();
+      allow read: if canReadActiveCatalogue();
       allow write: if isAdmin();
     }
 
@@ -428,6 +432,7 @@ service cloud.firestore {
         && request.resource.data.bookingId == resource.data.bookingId
         && request.resource.data.staffId == resource.data.staffId
         && request.resource.data.customerId == resource.data.customerId;
+      allow create, update: if isAdmin();
       allow delete: if false;
     }
 

@@ -39,9 +39,12 @@ fun AdminDashboardScreen(
     onOpenCatalogue: () -> Unit,
     onOpenPeople: () -> Unit,
     onOpenGrowth: () -> Unit,
+    onOpenBooking: (String) -> Unit = {},
     viewModel: AdminDashboardViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val activeWalks by viewModel.activeWalks.collectAsStateWithLifecycle()
+    val walkNotice by viewModel.walkNotice.collectAsStateWithLifecycle()
 
     when (val current = state) {
         AdminLoadState.Loading -> StudioLoadingBlock("Loading studio metrics...")
@@ -66,6 +69,21 @@ fun AdminDashboardScreen(
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
                         ) {
                             Text("Refresh")
+                        }
+                    }
+                }
+
+                if (activeWalks.isNotEmpty() || walkNotice != null) {
+                    StudioSurfaceCard {
+                        Text("Ongoing walk", style = MaterialTheme.typography.titleMedium)
+                        walkNotice?.let { Text(it, color = InkSoft) }
+                        activeWalks.forEach { booking ->
+                            Text("${booking.petName} · ${booking.serviceName}", style = MaterialTheme.typography.bodyMedium)
+                            Text("Walker: ${booking.assignedStaffName.ifBlank { "Assigned" }}", color = InkSoft)
+                            Button(
+                                onClick = { onOpenBooking(booking.id) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Open live walk") }
                         }
                     }
                 }

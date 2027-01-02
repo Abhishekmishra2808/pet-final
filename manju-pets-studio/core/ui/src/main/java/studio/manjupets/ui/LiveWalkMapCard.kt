@@ -1,5 +1,6 @@
 package studio.manjupets.ui
 
+import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.view.MotionEvent
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -170,49 +170,46 @@ fun OsmLiveWalkMap(
     isLive: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var recenterTrigger by remember { mutableIntStateOf(0) }
     var followLatest by remember { mutableStateOf(true) }
-    var mapView by remember { mutableStateOf<MapView?>(null) }
+    val mapHolder = remember { arrayOfNulls<MapView>(1) }
+    val released = remember { booleanArrayOf(false) }
     val displayPoints = remember(points) { WalkMetrics.downsample(points, maxPoints = 250) }
     val routeKey = remember(displayPoints, isLive) {
         val last = displayPoints.lastOrNull()
         "${displayPoints.size}:${last?.recordedAtMillis}:${last?.latitude}:${last?.longitude}:$isLive"
     }
 
-    DisposableEffect(lifecycleOwner, mapView) {
-        val view = mapView
-        if (view == null) {
-            onDispose { }
-        } else {
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_RESUME -> view.onResume()
-                    Lifecycle.Event.ON_PAUSE -> view.onPause()
-                    else -> Unit
-                }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            val view = mapHolder[0] ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> view.onResume()
+                Lifecycle.Event.ON_PAUSE -> view.onPause()
+                else -> Unit
             }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-                view.onPause()
-                view.onDetach()
-            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            mapHolder[0]?.onResume()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mapHolder[0]?.onPause()
         }
     }
 
     Box(modifier = modifier.clip(RoundedCornerShape(14.dp))) {
         AndroidView(
             factory = { ctx ->
-                val baseDir = File(ctx.cacheDir, "osmdroid").apply { mkdirs() }
-                val tileDir = File(baseDir, "tiles").apply { mkdirs() }
-                Configuration.getInstance().apply {
-                    userAgentValue = ctx.packageName
-                    osmdroidBasePath = baseDir
-                    osmdroidTileCache = tileDir
-                }
+                released[0] = false
+                configureOsmdroid(ctx)
                 MapView(ctx).apply {
+                    // Compose can detach and reattach Android views during layout.
+                    // The default osmdroid destroy-on-detach path nulls the repository,
+                    // and the next Marker/Polyline constructor then crashes.
+                    setDestroyMode(false)
                     setTileSource(TileSourceFactory.MAPNIK)
                     setMultiTouchControls(true)
                     controller.setZoom(17.5)
@@ -230,50 +227,40 @@ fun OsmLiveWalkMap(
                         }
                         false
                     }
-                    mapView = this
+                    mapHolder[0] = this
                 }
             },
             modifier = Modifier.fillMaxSize(),
             update = { view ->
-                val appliedKey = view.tag as? String
-                if (appliedKey == "$routeKey:$recenterTrigger:$followLatest") {
+                if (released[0]) return@AndroidView
+                val appliedKey = "$routeKey:$recenterTrigger:$followLatest"
+                if (view.getTag(OVERLAY_KEY_TAG) == appliedKey) {
                     return@AndroidView
                 }
-                view.tag = "$routeKey:$recenterTrigger:$followLatest"
-                view.overlays.clear()
-                if (displayPoints.isNotEmpty()) {
-                    val geoPoints = displayPoints.map { GeoPoint(it.latitude, it.longitude) }
-                    if (geoPoints.size >= 2) {
-                        val routeLine = Polyline(view).apply {
-                            setPoints(geoPoints)
-                            outlinePaint.color = AndroidColor.parseColor("#B68A3E")
-                            outlinePaint.strokeWidth = 10f
-                        }
-                        view.overlays.add(routeLine)
-                    }
-
-                    view.overlays.add(
-                        Marker(view).apply {
-                            position = geoPoints.first()
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                            title = "Walk Started"
-                        },
-                    )
-
-                    val latest = geoPoints.last()
-                    view.overlays.add(
-                        Marker(view).apply {
-                            position = latest
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                            title = if (isLive) "Pet is here (Live)" else "Walk Ended"
-                        },
-                    )
-
-                    if (followLatest) {
-                        view.controller.animateTo(latest)
+                val applyOverlays = {
+                    if (!released[0]) {
+                        view.setTag(OVERLAY_KEY_TAG, appliedKey)
+                        bindWalkOverlays(
+                            view = view,
+                            displayPoints = displayPoints,
+                            isLive = isLive,
+                            followLatest = followLatest,
+                        )
                     }
                 }
-                view.invalidate()
+                if (view.isAttachedToWindow) {
+                    applyOverlays()
+                } else {
+                    view.post { applyOverlays() }
+                }
+            },
+            onRelease = { view ->
+                released[0] = true
+                if (mapHolder[0] === view) {
+                    mapHolder[0] = null
+                }
+                view.onPause()
+                view.onDetach()
             },
         )
 
@@ -291,4 +278,62 @@ fun OsmLiveWalkMap(
             }
         }
     }
+}
+
+private const val OVERLAY_KEY_TAG = 0x4D505701
+
+private fun configureOsmdroid(context: Context) {
+    val prefs = context.getSharedPreferences("osmdroid", Context.MODE_PRIVATE)
+    Configuration.getInstance().load(context, prefs)
+    val baseDir = File(context.cacheDir, "osmdroid").apply { mkdirs() }
+    val tileDir = File(baseDir, "tiles").apply { mkdirs() }
+    Configuration.getInstance().apply {
+        userAgentValue = context.packageName
+        osmdroidBasePath = baseDir
+        osmdroidTileCache = tileDir
+    }
+}
+
+private fun bindWalkOverlays(
+    view: MapView,
+    displayPoints: List<WalkPoint>,
+    isLive: Boolean,
+    followLatest: Boolean,
+) {
+    view.overlays.clear()
+    if (displayPoints.isEmpty()) {
+        view.invalidate()
+        return
+    }
+    val geoPoints = displayPoints.map { GeoPoint(it.latitude, it.longitude) }
+    if (geoPoints.size >= 2) {
+        val routeLine = Polyline(view).apply {
+            setPoints(geoPoints)
+            outlinePaint.color = AndroidColor.parseColor("#B68A3E")
+            outlinePaint.strokeWidth = 10f
+        }
+        view.overlays.add(routeLine)
+    }
+
+    view.overlays.add(
+        Marker(view).apply {
+            position = geoPoints.first()
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            title = "Walk Started"
+        },
+    )
+
+    val latest = geoPoints.last()
+    view.overlays.add(
+        Marker(view).apply {
+            position = latest
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            title = if (isLive) "Pet is here (Live)" else "Walk Ended"
+        },
+    )
+
+    if (followLatest) {
+        view.controller.animateTo(latest)
+    }
+    view.invalidate()
 }

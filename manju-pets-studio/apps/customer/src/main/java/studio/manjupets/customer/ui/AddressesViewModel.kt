@@ -23,17 +23,11 @@ class AddressesViewModel @Inject constructor(
 
     fun refresh(customerId: String) {
         viewModelScope.launch {
-            _state.value = LoadState.Loading
-            when (val result = repository.loadAddresses(customerId)) {
-                is AppResult.Failure -> _state.value = LoadState.Failed(result.message)
-                is AppResult.Success -> {
-                    _state.value = if (result.value.isEmpty()) {
-                        LoadState.Empty("No service addresses are saved on this account.")
-                    } else {
-                        LoadState.Ready(result.value)
-                    }
-                }
+            if (_state.value !is LoadState.Ready) {
+                _state.value = LoadState.Loading
+                applyAddresses(repository.loadAddresses(customerId, fromCache = true), allowEmpty = false)
             }
+            applyAddresses(repository.loadAddresses(customerId), allowEmpty = true)
         }
     }
 
@@ -69,6 +63,21 @@ class AddressesViewModel @Inject constructor(
             when (val result = repository.deleteAddress(addressId)) {
                 is AppResult.Failure -> _message.value = result.message
                 is AppResult.Success -> refresh(customerId)
+            }
+        }
+    }
+
+    private fun applyAddresses(result: AppResult<List<ServiceAddress>>, allowEmpty: Boolean) {
+        when (result) {
+            is AppResult.Failure -> if (allowEmpty && _state.value !is LoadState.Ready) {
+                _state.value = LoadState.Failed(result.message)
+            }
+            is AppResult.Success -> {
+                if (result.value.isEmpty()) {
+                    if (allowEmpty) _state.value = LoadState.Empty("No service addresses are saved on this account.")
+                } else {
+                    _state.value = LoadState.Ready(result.value)
+                }
             }
         }
     }

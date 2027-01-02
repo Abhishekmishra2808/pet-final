@@ -481,6 +481,8 @@ fun BookingDetailScreen(
                             Text("Payment received. Thank you.")
                         booking.status == BookingStatus.REQUESTED || booking.status == BookingStatus.UNDER_REVIEW || booking.status == BookingStatus.APPROVED ->
                             Text("Payment opens after your booking is confirmed.")
+                        studio.manjupets.model.TestFlags.SKIP_PAYMENTS && booking.paymentStatus != BookingPaymentStatus.PAID.name ->
+                            Text("Payment is skipped for this test build.")
                         PaymentEligibility.canCustomerSettle(booking) -> {
                             Text("Amount due: ${formatMinorUnits(booking.amountMinorUnits, booking.currencyCode)}")
                             if (engagementViewModel.checkoutConfigured && PaymentEligibility.canCustomerPayOnline(booking)) {

@@ -103,6 +103,7 @@ fun WalkerOnboardingRoot(
                 busy = busy,
                 message = message,
                 onPay = viewModel::startDepositPayment,
+                onSkipPay = viewModel::skipDepositForTesting,
                 onRefresh = viewModel::refresh,
                 onActivated = onActivated,
                 onSignOut = onSignOut,
@@ -214,6 +215,7 @@ private fun WalkerApplicationStatusScreen(
     busy: Boolean,
     message: String?,
     onPay: () -> Unit,
+    onSkipPay: () -> Unit,
     onRefresh: () -> Unit,
     onActivated: () -> Unit,
     onSignOut: () -> Unit,
@@ -242,12 +244,21 @@ private fun WalkerApplicationStatusScreen(
                     Text("Your request is under review. Payment opens after approval.", color = InkSoft)
                 }
                 WalkerApplicationStatus.APPROVED -> {
-                    Text("Approved. Pay the refundable ${WalkerDeposit.DISPLAY_AMOUNT} deposit to start taking walks.", color = Gold)
-                    CaptainPrimaryButton(
-                        text = if (busy) "Opening payment..." else "Pay refundable ${WalkerDeposit.DISPLAY_AMOUNT}",
-                        onClick = onPay,
-                        enabled = !busy,
-                    )
+                    if (studio.manjupets.model.TestFlags.SKIP_PAYMENTS) {
+                        Text("Approved. Payment is skipped for this test build.", color = Gold)
+                        CaptainPrimaryButton(
+                            text = if (busy) "Activating..." else "Continue without payment",
+                            onClick = onSkipPay,
+                            enabled = !busy,
+                        )
+                    } else {
+                        Text("Approved. Pay the refundable ${WalkerDeposit.DISPLAY_AMOUNT} deposit to start taking walks.", color = Gold)
+                        CaptainPrimaryButton(
+                            text = if (busy) "Opening payment..." else "Pay refundable ${WalkerDeposit.DISPLAY_AMOUNT}",
+                            onClick = onPay,
+                            enabled = !busy,
+                        )
+                    }
                 }
                 WalkerApplicationStatus.PAID -> {
                     Text("Deposit received. Your walker account is ready.", color = Gold)

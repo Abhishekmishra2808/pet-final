@@ -3,6 +3,7 @@ package studio.manjupets.staff.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,14 +66,21 @@ class StaffWorkspaceViewModel @Inject constructor(
         _notice.value = message
     }
 
+    private var homeJob: Job? = null
+
     fun loadHome(staffUid: String) {
-        viewModelScope.launch {
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch {
             if (_home.value !is StaffLoadState.Ready) {
                 _home.value = StaffLoadState.Loading
             }
-            _home.value = when (val res = repository.loadHome(staffUid)) {
-                is AppResult.Success -> StaffLoadState.Ready(res.value)
-                is AppResult.Failure -> StaffLoadState.Failed(res.message)
+            repository.observeHome(staffUid).collect { res ->
+                when (res) {
+                    is AppResult.Success -> _home.value = StaffLoadState.Ready(res.value)
+                    is AppResult.Failure -> if (_home.value !is StaffLoadState.Ready) {
+                        _home.value = StaffLoadState.Failed(res.message)
+                    }
+                }
             }
         }
     }
@@ -82,10 +90,16 @@ class StaffWorkspaceViewModel @Inject constructor(
             val current = _detail.value
             if (current !is StaffLoadState.Ready || current.value.bookingId != bookingId) {
                 _detail.value = StaffLoadState.Loading
+                when (val cached = repository.loadAssignment(staffUid, bookingId, fromCache = true)) {
+                    is AppResult.Success -> _detail.value = StaffLoadState.Ready(cached.value)
+                    is AppResult.Failure -> Unit
+                }
             }
-            _detail.value = when (val res = repository.loadAssignment(staffUid, bookingId)) {
-                is AppResult.Success -> StaffLoadState.Ready(res.value)
-                is AppResult.Failure -> StaffLoadState.Failed(res.message)
+            when (val res = repository.loadAssignment(staffUid, bookingId)) {
+                is AppResult.Success -> _detail.value = StaffLoadState.Ready(res.value)
+                is AppResult.Failure -> if (_detail.value !is StaffLoadState.Ready) {
+                    _detail.value = StaffLoadState.Failed(res.message)
+                }
             }
         }
     }
@@ -240,6 +254,15 @@ class StaffWorkspaceViewModel @Inject constructor(
                     }
                     is AppResult.Success -> Unit
                 }
+            }
+            val assignment = repository.loadAssignment(staffUid, bookingId)
+            val afterPhoto = (assignment as? AppResult.Success)?.value?.afterPhotoUrl.orEmpty()
+            val isWalk = (assignment as? AppResult.Success)?.value?.serviceName?.contains("walk", ignoreCase = true) == true ||
+                walkSession != null
+            if (isWalk && afterPhoto.isBlank()) {
+                _notice.value = "Upload the after-walk photo before completing the job."
+                _busy.value = false
+                return@launch
             }
             when (val res = repository.updateJobStatus(staffUid, bookingId, BookingStatus.COMPLETED, note)) {
                 is AppResult.Success -> {

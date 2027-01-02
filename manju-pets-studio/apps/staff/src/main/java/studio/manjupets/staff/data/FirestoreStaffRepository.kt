@@ -4,9 +4,17 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 import studio.manjupets.common.AppResult
 import studio.manjupets.firebase.FirebaseStatus
+import studio.manjupets.firebase.readSnapshot
 import studio.manjupets.model.AppRole
 import studio.manjupets.model.AssignmentStatus
 import studio.manjupets.model.BookingAssignment
@@ -25,31 +33,104 @@ class FirestoreStaffRepository @Inject constructor(
     override val firebaseConfigured: Boolean
         get() = firebaseStatus.isConfigured()
 
-    override suspend fun loadHome(staffUid: String): AppResult<StaffHomeSnapshot> = guarded {
+    override suspend fun loadHome(staffUid: String, fromCache: Boolean): AppResult<StaffHomeSnapshot> = guarded {
         requireStaff(staffUid)
-        val staffSnap = db().collection("staff").document(staffUid).get().await()
-        val profile = staffSnap.toStaffProfile() ?: error("Staff profile not found.")
-        val assignments = db().collection("booking_assignments")
-            .whereEqualTo("staffId", staffUid)
-            .get()
-            .await()
-            .documents
-            .mapNotNull { it.toAssignment() }
-            .sortedWith(compareBy<BookingAssignment> { it.scheduledDate }.thenBy { it.scheduledStart })
-        val notifications = db().collection("notifications")
-            .whereEqualTo("userId", staffUid)
-            .get()
-            .await()
-            .documents
-            .mapNotNull { it.toNotification() }
-            .sortedByDescending { it.createdAtMillis }
-            .take(30)
-        StaffHomeSnapshot(profile, assignments, notifications)
+        coroutineScope {
+            val profileDeferred = async {
+                db().collection("staff").document(staffUid).readSnapshot(fromCache)
+                    .toStaffProfile() ?: error("Staff profile not found.")
+            }
+            val assignmentsDeferred = async {
+                db().collection("booking_assignments")
+                    .whereEqualTo("staffId", staffUid)
+                    .readSnapshot(fromCache)
+                    .documents
+                    .mapNotNull { it.toAssignment() }
+                    .sortedWith(compareBy<BookingAssignment> { it.scheduledDate }.thenBy { it.scheduledStart })
+            }
+            val notificationsDeferred = async {
+                db().collection("notifications")
+                    .whereEqualTo("userId", staffUid)
+                    .readSnapshot(fromCache)
+                    .documents
+                    .mapNotNull { it.toNotification() }
+                    .sortedByDescending { it.createdAtMillis }
+                    .take(30)
+            }
+            StaffHomeSnapshot(
+                profile = profileDeferred.await(),
+                assignments = assignmentsDeferred.await(),
+                notifications = notificationsDeferred.await(),
+            )
+        }
     }
 
-    override suspend fun loadAssignment(staffUid: String, bookingId: String): AppResult<BookingAssignment> = guarded {
+    override fun observeHome(staffUid: String): Flow<AppResult<StaffHomeSnapshot>> {
+        if (!firebaseConfigured) {
+            return flowOf(AppResult.Failure("Unable to load studio data right now. Please try again."))
+        }
+        return callbackFlow {
+            if (FirebaseAuth.getInstance().currentUser?.uid != staffUid) {
+                trySend(AppResult.Failure("This account can load only its own staff data."))
+                close()
+                return@callbackFlow
+            }
+            var profile: StaffProfile? = null
+            var assignments: List<BookingAssignment>? = null
+            var notifications: List<InAppNotification>? = null
+            fun publish() {
+                val currentProfile = profile ?: return
+                val currentAssignments = assignments ?: return
+                val currentNotifications = notifications ?: return
+                trySend(AppResult.Success(StaffHomeSnapshot(currentProfile, currentAssignments, currentNotifications)))
+            }
+            val listeners = mutableListOf<ListenerRegistration>()
+            listeners += db().collection("staff").document(staffUid).addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    trySend(AppResult.Failure(error.message ?: "Unable to load staff profile."))
+                    return@addSnapshotListener
+                }
+                profile = snapshot?.toStaffProfile()
+                if (profile == null) {
+                    trySend(AppResult.Failure("Staff profile not found."))
+                } else {
+                    publish()
+                }
+            }
+            listeners += db().collection("booking_assignments")
+                .whereEqualTo("staffId", staffUid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        trySend(AppResult.Failure(error.message ?: "Unable to load assigned jobs."))
+                        return@addSnapshotListener
+                    }
+                    assignments = snapshot?.documents.orEmpty().mapNotNull { it.toAssignment() }
+                        .sortedWith(compareBy<BookingAssignment> { it.scheduledDate }.thenBy { it.scheduledStart })
+                    publish()
+                }
+            listeners += db().collection("notifications")
+                .whereEqualTo("userId", staffUid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        trySend(AppResult.Failure(error.message ?: "Unable to load notifications."))
+                        return@addSnapshotListener
+                    }
+                    notifications = snapshot?.documents.orEmpty().mapNotNull { it.toNotification() }
+                        .sortedByDescending { it.createdAtMillis }
+                        .take(30)
+                    publish()
+                }
+            awaitClose { listeners.forEach { it.remove() } }
+        }
+    }
+
+    override suspend fun loadAssignment(
+        staffUid: String,
+        bookingId: String,
+        fromCache: Boolean,
+    ): AppResult<BookingAssignment> = guarded {
         requireStaff(staffUid)
-        val doc = db().collection("booking_assignments").document(bookingId).get().await()
+        val doc = db().collection("booking_assignments").document(bookingId).readSnapshot(fromCache)
         val assignment = doc.toAssignment() ?: error("Assigned booking not found.")
         if (assignment.staffId != staffUid) error("You can only view bookings assigned to you.")
         assignment

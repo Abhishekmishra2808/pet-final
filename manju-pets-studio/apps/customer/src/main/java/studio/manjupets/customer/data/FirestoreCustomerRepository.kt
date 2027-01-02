@@ -4,9 +4,17 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
+import com.google.firebase.firestore.ListenerRegistration
 import studio.manjupets.common.AppResult
 import studio.manjupets.firebase.FirebaseStatus
+import studio.manjupets.firebase.readSnapshot
 import studio.manjupets.model.AvailabilitySlot
 import studio.manjupets.model.BookingDraft
 import studio.manjupets.model.BookingDraftValidator
@@ -33,28 +41,128 @@ class FirestoreCustomerRepository @Inject constructor(
     override val firebaseConfigured: Boolean
         get() = firebaseStatus.isConfigured()
 
-    override suspend fun loadHome(): AppResult<HomeFeed> = guarded {
-        val catalogue = loadCatalogueOrThrow()
-        val offers = db().collection("offers").whereEqualTo("active", true).get().await()
-            .documents.mapNotNull { it.toOffer() }
-        val reviews = db().collection("reviews").whereEqualTo("published", true).get().await()
-            .documents.mapNotNull { it.toReview() }
-        val contactSnap = db().collection("business_profile").document("studio").get().await()
-        HomeFeed(
-            categories = catalogue.categories,
-            featuredServices = catalogue.services.filter { it.featured },
-            offers = offers,
-            popularPackages = catalogue.packages.filter { it.popular },
-            testimonials = reviews,
-            contact = if (contactSnap.exists()) contactSnap.toContact() else null,
-        )
+    override suspend fun loadHome(fromCache: Boolean): AppResult<HomeFeed> = guarded {
+        coroutineScope {
+            val catalogueDeferred = async { loadCatalogueOrThrow(fromCache) }
+            val offersDeferred = async {
+                db().collection("offers").whereEqualTo("active", true).readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toOffer() }
+            }
+            val reviewsDeferred = async {
+                db().collection("reviews").whereEqualTo("published", true).readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toReview() }
+            }
+            val contactDeferred = async {
+                db().collection("business_profile").document("studio").readSnapshot(fromCache)
+            }
+            val catalogue = catalogueDeferred.await()
+            val contactSnap = contactDeferred.await()
+            HomeFeed(
+                categories = catalogue.categories,
+                featuredServices = catalogue.services.filter { it.featured },
+                offers = offersDeferred.await(),
+                popularPackages = catalogue.packages.filter { it.popular },
+                testimonials = reviewsDeferred.await(),
+                contact = if (contactSnap.exists()) contactSnap.toContact() else null,
+            )
+        }
     }
 
-    override suspend fun loadCatalogue(): AppResult<CatalogueFeed> = guarded { loadCatalogueOrThrow() }
+    override suspend fun loadCatalogue(fromCache: Boolean): AppResult<CatalogueFeed> = guarded {
+        loadCatalogueOrThrow(fromCache)
+    }
 
-    override suspend fun loadPets(customerId: String): AppResult<List<PetProfile>> = guarded {
+    override fun observeHome(): Flow<AppResult<HomeFeed>> {
+        if (!firebaseConfigured) {
+            return flowOf(AppResult.Failure("Unable to load studio data right now. Please try again."))
+        }
+        return callbackFlow {
+            val latest = HomeWatch()
+            fun publish() {
+                latest.toFeed()?.let { trySend(AppResult.Success(it)) }
+            }
+            val listeners = mutableListOf<ListenerRegistration>()
+            fun listen(query: com.google.firebase.firestore.Query, onSnap: (com.google.firebase.firestore.QuerySnapshot) -> Unit) {
+                listeners += query.addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        trySend(AppResult.Failure(error.message ?: "Unable to load studio data right now. Please try again."))
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        onSnap(snapshot)
+                        publish()
+                    }
+                }
+            }
+            listen(db().collection("service_categories").whereEqualTo("active", true)) { snap ->
+                latest.categories = snap.documents.mapNotNull { it.toCategory() }.sortedBy { it.sortOrder }
+            }
+            listen(db().collection("services").whereEqualTo("active", true)) { snap ->
+                latest.services = snap.documents.mapNotNull { it.toService() }.sortedBy { it.name.lowercase() }
+            }
+            listen(db().collection("service_packages").whereEqualTo("active", true)) { snap ->
+                latest.packages = snap.documents.mapNotNull { it.toPackage() }.sortedBy { it.name.lowercase() }
+            }
+            listen(db().collection("offers").whereEqualTo("active", true)) { snap ->
+                latest.offers = snap.documents.mapNotNull { it.toOffer() }
+            }
+            listen(db().collection("reviews").whereEqualTo("published", true)) { snap ->
+                latest.reviews = snap.documents.mapNotNull { it.toReview() }
+            }
+            listeners += db().collection("business_profile").document("studio").addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    trySend(AppResult.Failure(error.message ?: "Unable to load studio data right now. Please try again."))
+                    return@addSnapshotListener
+                }
+                latest.contactReady = true
+                latest.contact = if (snapshot != null && snapshot.exists()) snapshot.toContact() else null
+                publish()
+            }
+            awaitClose { listeners.forEach { it.remove() } }
+        }
+    }
+
+    override fun observeCatalogue(): Flow<AppResult<CatalogueFeed>> {
+        if (!firebaseConfigured) {
+            return flowOf(AppResult.Failure("Unable to load studio data right now. Please try again."))
+        }
+        return callbackFlow {
+            val latest = CatalogueWatch()
+            fun publish() {
+                latest.toFeed()?.let { trySend(AppResult.Success(it)) }
+            }
+            val listeners = mutableListOf<ListenerRegistration>()
+            fun listen(query: com.google.firebase.firestore.Query, onSnap: (com.google.firebase.firestore.QuerySnapshot) -> Unit) {
+                listeners += query.addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        trySend(AppResult.Failure(error.message ?: "Unable to load studio data right now. Please try again."))
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        onSnap(snapshot)
+                        publish()
+                    }
+                }
+            }
+            listen(db().collection("service_categories").whereEqualTo("active", true)) { snap ->
+                latest.categories = snap.documents.mapNotNull { it.toCategory() }.sortedBy { it.sortOrder }
+            }
+            listen(db().collection("services").whereEqualTo("active", true)) { snap ->
+                latest.services = snap.documents.mapNotNull { it.toService() }.sortedBy { it.name.lowercase() }
+            }
+            listen(db().collection("service_packages").whereEqualTo("active", true)) { snap ->
+                latest.packages = snap.documents.mapNotNull { it.toPackage() }.sortedBy { it.name.lowercase() }
+            }
+            listen(db().collection("service_addons").whereEqualTo("active", true)) { snap ->
+                latest.addons = snap.documents.mapNotNull { it.toAddon() }.sortedBy { it.name.lowercase() }
+            }
+            awaitClose { listeners.forEach { it.remove() } }
+        }
+    }
+
+    override suspend fun loadPets(customerId: String, fromCache: Boolean): AppResult<List<PetProfile>> = guarded {
         requireCustomer(customerId)
-        db().collection("pets").whereEqualTo("customerId", customerId).get().await()
+        db().collection("pets").whereEqualTo("customerId", customerId).readSnapshot(fromCache)
             .documents.mapNotNull { it.toPet() }
             .sortedBy { it.name.lowercase() }
     }
@@ -94,9 +202,9 @@ class FirestoreCustomerRepository @Inject constructor(
         db().collection("pets").document(petId).delete().await()
     }
 
-    override suspend fun loadAddresses(customerId: String): AppResult<List<ServiceAddress>> = guarded {
+    override suspend fun loadAddresses(customerId: String, fromCache: Boolean): AppResult<List<ServiceAddress>> = guarded {
         requireCustomer(customerId)
-        db().collection("addresses").whereEqualTo("customerId", customerId).get().await()
+        db().collection("addresses").whereEqualTo("customerId", customerId).readSnapshot(fromCache)
             .documents.mapNotNull { it.toAddress() }
             .sortedBy { it.label.lowercase() }
     }
@@ -137,8 +245,8 @@ class FirestoreCustomerRepository @Inject constructor(
         db().collection("addresses").document(addressId).delete().await()
     }
 
-    override suspend fun loadSlots(): AppResult<List<AvailabilitySlot>> = guarded {
-        db().collection("availability_slots").whereEqualTo("active", true).get().await()
+    override suspend fun loadSlots(fromCache: Boolean): AppResult<List<AvailabilitySlot>> = guarded {
+        db().collection("availability_slots").whereEqualTo("active", true).readSnapshot(fromCache)
             .documents.mapNotNull { it.toSlot() }
             .sortedWith(compareBy({ it.date }, { it.startTime }))
     }
@@ -147,20 +255,41 @@ class FirestoreCustomerRepository @Inject constructor(
         requireCustomer(customerId)
         BookingDraftValidator.error(draft)?.let { error(it) }
         val serviceId = draft.service!!.id
-        val service = db().collection("services").document(serviceId).get().await().toService()
-            ?: error("The selected service is no longer in the catalogue.")
-        val pack = draft.selectedPackage?.id?.let { id ->
-            db().collection("service_packages").document(id).get().await().toPackage()
-                ?: error("The selected package is no longer in the catalogue.")
+        val (service, pack, addons, pet, address) = coroutineScope {
+            val serviceDeferred = async {
+                db().collection("services").document(serviceId).get().await().toService()
+                    ?: error("The selected service is no longer in the catalogue.")
+            }
+            val packDeferred = async {
+                draft.selectedPackage?.id?.let { id ->
+                    db().collection("service_packages").document(id).get().await().toPackage()
+                        ?: error("The selected package is no longer in the catalogue.")
+                }
+            }
+            val addonsDeferred = async {
+                draft.addons.map { addon ->
+                    async {
+                        db().collection("service_addons").document(addon.id).get().await().toAddon()
+                            ?: error("An add-on is no longer in the catalogue.")
+                    }
+                }.map { it.await() }
+            }
+            val petDeferred = async {
+                db().collection("pets").document(draft.pet!!.id).get().await().toPet()
+                    ?: error("The selected pet is no longer saved.")
+            }
+            val addressDeferred = async {
+                db().collection("addresses").document(draft.address!!.id).get().await().toAddress()
+                    ?: error("The selected address is no longer saved.")
+            }
+            SubmitLookups(
+                service = serviceDeferred.await(),
+                pack = packDeferred.await(),
+                addons = addonsDeferred.await(),
+                pet = petDeferred.await(),
+                address = addressDeferred.await(),
+            )
         }
-        val addons = draft.addons.map { addon ->
-            db().collection("service_addons").document(addon.id).get().await().toAddon()
-                ?: error("An add-on is no longer in the catalogue.")
-        }
-        val pet = db().collection("pets").document(draft.pet!!.id).get().await().toPet()
-            ?: error("The selected pet is no longer saved.")
-        val address = db().collection("addresses").document(draft.address!!.id).get().await().toAddress()
-            ?: error("The selected address is no longer saved.")
         if (pet.customerId != customerId || address.customerId != customerId) {
             error("Booking can use only this account's pet and address.")
         }
@@ -244,16 +373,41 @@ class FirestoreCustomerRepository @Inject constructor(
         bookingRef.get().await().toBooking() ?: error("The booking was written but could not be read back.")
     }
 
-    override suspend fun loadBookings(customerId: String): AppResult<List<CustomerBooking>> = guarded {
+    override suspend fun loadBookings(customerId: String, fromCache: Boolean): AppResult<List<CustomerBooking>> = guarded {
         requireCustomer(customerId)
-        db().collection("bookings").whereEqualTo("customerId", customerId).get().await()
+        db().collection("bookings").whereEqualTo("customerId", customerId).readSnapshot(fromCache)
             .documents.mapNotNull { it.toBooking() }
             .sortedWith(compareByDescending<CustomerBooking> { it.scheduledDate }.thenByDescending { it.scheduledStart })
     }
 
-    override suspend fun loadBooking(customerId: String, bookingId: String): AppResult<CustomerBooking> = guarded {
+    override fun observeBookings(customerId: String): Flow<AppResult<List<CustomerBooking>>> {
+        if (!firebaseConfigured) {
+            return flowOf(AppResult.Failure("Unable to load studio data right now. Please try again."))
+        }
+        return callbackFlow {
+            if (currentUid() != customerId) {
+                trySend(AppResult.Failure("This account can load only its own customer data."))
+                close()
+                return@callbackFlow
+            }
+            val registration = db().collection("bookings")
+                .whereEqualTo("customerId", customerId)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        trySend(AppResult.Failure(error.message ?: "Unable to load bookings right now."))
+                        return@addSnapshotListener
+                    }
+                    val bookings = snapshot?.documents.orEmpty().mapNotNull { it.toBooking() }
+                        .sortedWith(compareByDescending<CustomerBooking> { it.scheduledDate }.thenByDescending { it.scheduledStart })
+                    trySend(AppResult.Success(bookings))
+                }
+            awaitClose { registration.remove() }
+        }
+    }
+
+    override suspend fun loadBooking(customerId: String, bookingId: String, fromCache: Boolean): AppResult<CustomerBooking> = guarded {
         requireCustomer(customerId)
-        val booking = db().collection("bookings").document(bookingId).get().await().toBooking()
+        val booking = db().collection("bookings").document(bookingId).readSnapshot(fromCache).toBooking()
             ?: error("That booking was not found.")
         if (booking.customerId != customerId) error("That booking is not on this account.")
         booking
@@ -287,8 +441,8 @@ class FirestoreCustomerRepository @Inject constructor(
         }
     }
 
-    override suspend fun loadContact(): AppResult<BusinessContact?> = guarded {
-        val contactSnap = db().collection("business_profile").document("studio").get().await()
+    override suspend fun loadContact(fromCache: Boolean): AppResult<BusinessContact?> = guarded {
+        val contactSnap = db().collection("business_profile").document("studio").readSnapshot(fromCache)
         if (contactSnap.exists()) contactSnap.toContact() else null
     }
 
@@ -315,20 +469,33 @@ class FirestoreCustomerRepository @Inject constructor(
         ).await()
     }
 
-    private suspend fun loadCatalogueOrThrow(): CatalogueFeed {
-        val categories = db().collection("service_categories").whereEqualTo("active", true).get().await()
-            .documents.mapNotNull { it.toCategory() }
-            .sortedBy { it.sortOrder }
-        val services = db().collection("services").whereEqualTo("active", true).get().await()
-            .documents.mapNotNull { it.toService() }
-            .sortedBy { it.name.lowercase() }
-        val packages = db().collection("service_packages").whereEqualTo("active", true).get().await()
-            .documents.mapNotNull { it.toPackage() }
-            .sortedBy { it.name.lowercase() }
-        val addons = db().collection("service_addons").whereEqualTo("active", true).get().await()
-            .documents.mapNotNull { it.toAddon() }
-            .sortedBy { it.name.lowercase() }
-        return CatalogueFeed(categories, services, packages, addons)
+    private suspend fun loadCatalogueOrThrow(fromCache: Boolean = false): CatalogueFeed = coroutineScope {
+        val categoriesDeferred = async {
+            db().collection("service_categories").whereEqualTo("active", true).readSnapshot(fromCache)
+                .documents.mapNotNull { it.toCategory() }
+                .sortedBy { it.sortOrder }
+        }
+        val servicesDeferred = async {
+            db().collection("services").whereEqualTo("active", true).readSnapshot(fromCache)
+                .documents.mapNotNull { it.toService() }
+                .sortedBy { it.name.lowercase() }
+        }
+        val packagesDeferred = async {
+            db().collection("service_packages").whereEqualTo("active", true).readSnapshot(fromCache)
+                .documents.mapNotNull { it.toPackage() }
+                .sortedBy { it.name.lowercase() }
+        }
+        val addonsDeferred = async {
+            db().collection("service_addons").whereEqualTo("active", true).readSnapshot(fromCache)
+                .documents.mapNotNull { it.toAddon() }
+                .sortedBy { it.name.lowercase() }
+        }
+        CatalogueFeed(
+            categories = categoriesDeferred.await(),
+            services = servicesDeferred.await(),
+            packages = packagesDeferred.await(),
+            addons = addonsDeferred.await(),
+        )
     }
 
     private suspend fun <T> guarded(block: suspend () -> T): AppResult<T> {
@@ -535,4 +702,55 @@ class FirestoreCustomerRepository @Inject constructor(
         val raw = get(field) as? List<*> ?: return emptyList()
         return raw.mapNotNull { it as? String }
     }
+
+    private class HomeWatch {
+        var categories: List<ServiceCategory>? = null
+        var services: List<CatalogueService>? = null
+        var packages: List<ServicePackageOffer>? = null
+        var offers: List<StudioOffer>? = null
+        var reviews: List<PublishedReview>? = null
+        var contact: BusinessContact? = null
+        var contactReady: Boolean = false
+
+        fun toFeed(): HomeFeed? {
+            val categories = categories ?: return null
+            val services = services ?: return null
+            val packages = packages ?: return null
+            val offers = offers ?: return null
+            val reviews = reviews ?: return null
+            if (!contactReady) return null
+            return HomeFeed(
+                categories = categories,
+                featuredServices = services.filter { it.featured },
+                offers = offers,
+                popularPackages = packages.filter { it.popular },
+                testimonials = reviews,
+                contact = contact,
+            )
+        }
+    }
+
+    private class CatalogueWatch {
+        var categories: List<ServiceCategory>? = null
+        var services: List<CatalogueService>? = null
+        var packages: List<ServicePackageOffer>? = null
+        var addons: List<ServiceAddonOffer>? = null
+
+        fun toFeed(): CatalogueFeed? {
+            return CatalogueFeed(
+                categories = categories ?: return null,
+                services = services ?: return null,
+                packages = packages ?: return null,
+                addons = addons ?: return null,
+            )
+        }
+    }
+
+    private data class SubmitLookups(
+        val service: CatalogueService,
+        val pack: ServicePackageOffer?,
+        val addons: List<ServiceAddonOffer>,
+        val pet: PetProfile,
+        val address: ServiceAddress,
+    )
 }

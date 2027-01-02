@@ -14,7 +14,8 @@ interface AuthRepository {
     suspend fun signIn(email: String, password: String): AppResult<Unit>
     suspend fun signUpCustomer(name: String, email: String, password: String): AppResult<Unit>
     suspend fun signOut()
-    suspend fun loadProfile(uid: String): AppResult<UserProfile>
+    suspend fun loadProfile(uid: String, fromCache: Boolean = false): AppResult<UserProfile>
+    fun observeProfile(uid: String): Flow<AppResult<UserProfile>>
     suspend fun activateInvitedStaff(email: String, password: String): AppResult<Unit>
     suspend fun claimStaffInviteIfNeeded(uid: String): AppResult<Unit>
     suspend fun inviteStaff(email: String): AppResult<Unit>

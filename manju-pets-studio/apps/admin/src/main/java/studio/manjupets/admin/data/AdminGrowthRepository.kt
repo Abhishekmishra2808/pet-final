@@ -4,10 +4,13 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import studio.manjupets.common.AppResult
 import studio.manjupets.firebase.FirebaseStatus
+import studio.manjupets.firebase.readSnapshot
 import studio.manjupets.model.CouponDiscountType
 import studio.manjupets.model.CouponRecord
 import studio.manjupets.model.MembershipPlan
@@ -71,7 +74,7 @@ class VercelRefundGateway @Inject constructor() : AdminRefundGateway {
 }
 
 interface AdminGrowthRepository {
-    suspend fun loadGrowthSnapshot(): AppResult<AdminGrowthSnapshot>
+    suspend fun loadGrowthSnapshot(fromCache: Boolean = false): AppResult<AdminGrowthSnapshot>
     suspend fun saveMembershipPlan(plan: MembershipPlan): AppResult<String>
     suspend fun saveCoupon(coupon: CouponRecord): AppResult<String>
 }
@@ -80,21 +83,36 @@ interface AdminGrowthRepository {
 class FirestoreAdminGrowthRepository @Inject constructor(
     private val firebaseStatus: FirebaseStatus,
 ) : AdminGrowthRepository {
-    override suspend fun loadGrowthSnapshot(): AppResult<AdminGrowthSnapshot> = guarded {
+    override suspend fun loadGrowthSnapshot(fromCache: Boolean): AppResult<AdminGrowthSnapshot> = guarded {
         requireAdminUid()
-        val payments = db().collection("payments").get().await()
-            .documents.mapNotNull { it.toPayment() }
-            .sortedByDescending { it.createdAtMillis }
-        val refunds = db().collection("refunds").get().await()
-            .documents.mapNotNull { it.toRefund() }
-            .sortedByDescending { it.createdAtMillis }
-        val plans = db().collection("membership_plans").get().await()
-            .documents.mapNotNull { it.toPlan() }
-            .sortedBy { it.priceMinorUnits }
-        val coupons = db().collection("coupons").get().await()
-            .documents.mapNotNull { it.toCoupon() }
-            .sortedBy { it.code }
-        AdminGrowthSnapshot(payments, refunds, plans, coupons)
+        coroutineScope {
+            val paymentsDeferred = async {
+                db().collection("payments").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toPayment() }
+                    .sortedByDescending { it.createdAtMillis }
+            }
+            val refundsDeferred = async {
+                db().collection("refunds").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toRefund() }
+                    .sortedByDescending { it.createdAtMillis }
+            }
+            val plansDeferred = async {
+                db().collection("membership_plans").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toPlan() }
+                    .sortedBy { it.priceMinorUnits }
+            }
+            val couponsDeferred = async {
+                db().collection("coupons").readSnapshot(fromCache)
+                    .documents.mapNotNull { it.toCoupon() }
+                    .sortedBy { it.code }
+            }
+            AdminGrowthSnapshot(
+                paymentsDeferred.await(),
+                refundsDeferred.await(),
+                plansDeferred.await(),
+                couponsDeferred.await(),
+            )
+        }
     }
 
     override suspend fun saveMembershipPlan(plan: MembershipPlan): AppResult<String> = guarded {

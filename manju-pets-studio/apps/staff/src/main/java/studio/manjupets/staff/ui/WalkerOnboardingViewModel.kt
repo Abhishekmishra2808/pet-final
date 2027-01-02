@@ -68,7 +68,9 @@ class WalkerOnboardingViewModel @Inject constructor(
                             WalkerOnboardingState.Form(application)
                         else -> WalkerOnboardingState.Status(application)
                     }
-                    if (application?.status == WalkerApplicationStatus.PAID) {
+                    if (application?.status == WalkerApplicationStatus.PAID ||
+                        (studio.manjupets.model.TestFlags.SKIP_PAYMENTS && application?.status == WalkerApplicationStatus.APPROVED)
+                    ) {
                         activateIfPaid(user.uid)
                     }
                 }
@@ -104,6 +106,28 @@ class WalkerOnboardingViewModel @Inject constructor(
             ) {
                 is AppResult.Failure -> _message.value = result.message
                 is AppResult.Success -> _state.value = WalkerOnboardingState.Status(result.value)
+            }
+            _busy.value = false
+        }
+    }
+
+    fun skipDepositForTesting() {
+        val user = profile ?: return
+        val application = (_state.value as? WalkerOnboardingState.Status)?.application ?: return
+        if (!studio.manjupets.model.TestFlags.SKIP_PAYMENTS) return
+        if (application.status != WalkerApplicationStatus.APPROVED && application.status != WalkerApplicationStatus.PAID) {
+            _message.value = "Approval is required before continuing."
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            _message.value = null
+            when (val activated = repository.activatePaidWalker(user.uid)) {
+                is AppResult.Failure -> _message.value = activated.message
+                is AppResult.Success -> {
+                    _activated.value = true
+                    _message.value = "Walker account is active for testing."
+                }
             }
             _busy.value = false
         }

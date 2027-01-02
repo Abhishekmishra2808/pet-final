@@ -1,6 +1,8 @@
 package studio.manjupets.customer
 
 import android.app.Application
+import android.os.Handler
+import android.os.Looper
 import com.razorpay.Checkout
 import dagger.hilt.android.HiltAndroidApp
 
@@ -8,6 +10,8 @@ import dagger.hilt.android.HiltAndroidApp
 class CustomerApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        Checkout.preload(applicationContext)
+        Handler(Looper.getMainLooper()).post {
+            Checkout.preload(applicationContext)
+        }
     }
 }

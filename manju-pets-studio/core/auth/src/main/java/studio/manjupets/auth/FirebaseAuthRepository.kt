@@ -4,12 +4,16 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 import studio.manjupets.common.AppResult
 import studio.manjupets.firebase.FirebaseStatus
+import studio.manjupets.firebase.readSnapshot
 import studio.manjupets.model.AppRole
 import studio.manjupets.model.UserProfile
 import javax.inject.Inject
@@ -104,7 +108,13 @@ class FirebaseAuthRepository @Inject constructor(
     }
 
     override suspend fun signOut() {
-        if (firebaseConfigured) FirebaseAuth.getInstance().signOut()
+        if (!firebaseConfigured) return
+        FirebaseAuth.getInstance().signOut()
+        runCatching {
+            val firestore = FirebaseFirestore.getInstance()
+            firestore.terminate().await()
+            firestore.clearPersistence().await()
+        }
     }
 
     override suspend fun ensureCustomerProfile(uid: String): AppResult<Unit> {
@@ -118,7 +128,12 @@ class FirebaseAuthRepository @Inject constructor(
             val displayName = authUser.displayName?.trim().orEmpty().ifBlank { email.substringBefore("@") }
             val db = FirebaseFirestore.getInstance()
             val userRef = db.collection("users").document(uid)
-            val existing = userRef.get().await()
+            val customerRef = db.collection("customers").document(uid)
+            val (existing, customerSnap) = coroutineScope {
+                val userDeferred = async { userRef.get().await() }
+                val customerDeferred = async { customerRef.get().await() }
+                userDeferred.await() to customerDeferred.await()
+            }
             if (!existing.exists()) {
                 val now = Timestamp.now()
                 userRef.set(
@@ -131,8 +146,7 @@ class FirebaseAuthRepository @Inject constructor(
                     ),
                 ).await()
             }
-            val customerRef = db.collection("customers").document(uid)
-            if (!customerRef.get().await().exists() &&
+            if (!customerSnap.exists() &&
                 (existing.getString("role") ?: AppRole.CUSTOMER.name) == AppRole.CUSTOMER.name
             ) {
                 customerRef.set(
@@ -178,10 +192,10 @@ class FirebaseAuthRepository @Inject constructor(
         }
     }
 
-    override suspend fun loadProfile(uid: String): AppResult<UserProfile> {
+    override suspend fun loadProfile(uid: String, fromCache: Boolean): AppResult<UserProfile> {
         missingConfig()?.let { return AppResult.Failure(it.message) }
         return try {
-            val snap = FirebaseFirestore.getInstance().collection("users").document(uid).get().await()
+            val snap = FirebaseFirestore.getInstance().collection("users").document(uid).readSnapshot(fromCache)
             if (!snap.exists()) {
                 return AppResult.Failure("This account is not set up yet.")
             }
@@ -198,6 +212,44 @@ class FirebaseAuthRepository @Inject constructor(
             )
         } catch (error: Exception) {
             AppResult.Failure(error.message ?: "Could not load profile.", error)
+        }
+    }
+
+    override fun observeProfile(uid: String): Flow<AppResult<UserProfile>> {
+        if (!firebaseConfigured) {
+            return flowOf(AppResult.Failure("Firebase is not configured."))
+        }
+        return callbackFlow {
+            val registration = FirebaseFirestore.getInstance()
+                .collection("users")
+                .document(uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        trySend(AppResult.Failure(error.message ?: "Could not load profile.", error))
+                        return@addSnapshotListener
+                    }
+                    if (snapshot == null || !snapshot.exists()) {
+                        trySend(AppResult.Failure("This account is not set up yet."))
+                        return@addSnapshotListener
+                    }
+                    val role = runCatching { AppRole.valueOf(snapshot.getString("role").orEmpty()) }.getOrNull()
+                    if (role == null) {
+                        trySend(AppResult.Failure("This account has no valid role."))
+                        return@addSnapshotListener
+                    }
+                    trySend(
+                        AppResult.Success(
+                            UserProfile(
+                                uid = uid,
+                                email = snapshot.getString("email").orEmpty(),
+                                displayName = snapshot.getString("displayName").orEmpty(),
+                                role = role,
+                                disabled = snapshot.getBoolean("disabled") == true,
+                            ),
+                        ),
+                    )
+                }
+            awaitClose { registration.remove() }
         }
     }
 

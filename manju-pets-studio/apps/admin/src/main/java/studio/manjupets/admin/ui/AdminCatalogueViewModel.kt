@@ -39,10 +39,18 @@ class AdminCatalogueViewModel @Inject constructor(
 
     fun refresh() {
         viewModelScope.launch {
-            _state.value = AdminLoadState.Loading
-            _state.value = when (val res = repository.loadCatalogue()) {
-                is AppResult.Success -> AdminLoadState.Ready(res.value)
-                is AppResult.Failure -> AdminLoadState.Failed(res.message)
+            if (_state.value !is AdminLoadState.Ready) {
+                _state.value = AdminLoadState.Loading
+                when (val cached = repository.loadCatalogue(fromCache = true)) {
+                    is AppResult.Success -> _state.value = AdminLoadState.Ready(cached.value)
+                    is AppResult.Failure -> Unit
+                }
+            }
+            when (val res = repository.loadCatalogue()) {
+                is AppResult.Success -> _state.value = AdminLoadState.Ready(res.value)
+                is AppResult.Failure -> if (_state.value !is AdminLoadState.Ready) {
+                    _state.value = AdminLoadState.Failed(res.message)
+                }
             }
         }
     }
